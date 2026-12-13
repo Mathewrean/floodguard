@@ -1,0 +1,668 @@
+{
+  "source_doi": "https://doi.org/10.4211/hs.99080b48206e4b2c82e716516d463a61",
+  "source_license": "CC BY 4.0",
+  "timezone": "Africa/Nairobi",
+  "training_target": "future hourly gauge-derived discharge (m3/s), not flood occurrence",
+  "version": {
+    "python": "3.14.10",
+    "pandas": "2.3.3",
+    "numpy": "2.4.6"
+  },
+  "data": {
+    "CA02_Timau2": {
+      "file": "CA02_Timau2_discharge_L2_5min.csv",
+      "sha256": "7d8411b4f23322f493719fd1284baa7a5dd687568f201a4819cbeec21bfa1ef8",
+      "input_rows": 256453,
+      "complete_eligible_hours": 19444
+    },
+    "CA03_StormsBridge": {
+      "file": "CA03_StormsBridge_discharge_L2_5min.csv",
+      "sha256": "068f0c55d08f8bbd97cd0eaa49fd6ce8da191b1b537239cb76eb9ea1ce3a650c",
+      "input_rows": 260187,
+      "complete_eligible_hours": 18691
+    },
+    "CA05_Mukima": {
+      "file": "CA05_Mukima_discharge_L2_5min.csv",
+      "sha256": "2d76658820ec3a9efaac3ea55c81458a8040ca7a87a554559ada9da50820cc6e",
+      "input_rows": 267885,
+      "complete_eligible_hours": 20952
+    },
+    "CA06_Juakali": {
+      "file": "CA06_Juakali_discharge_L2_5min.csv",
+      "sha256": "97175225d806271cf3183cd4ee963bbe25ac53c572661485165fec14011e87a6",
+      "input_rows": 271034,
+      "complete_eligible_hours": 19277
+    },
+    "CA04_Likii": {
+      "file": "CA04_Likii_discharge_L2_5min.csv",
+      "sha256": "e4933518d19d69a1517ad7e8d648bd9024d961300bd0cb267d499c52cc2f913a",
+      "input_rows": 212833,
+      "complete_eligible_hours": 12820
+    },
+    "CA07_Doldol": {
+      "file": "CA07_Doldol_discharge_L2_5min.csv",
+      "sha256": "c51382f7ab487b897e1f5abc17344a875ccf7a5d2507636172537a74d3a8f63e",
+      "input_rows": 260339,
+      "complete_eligible_hours": 18052
+    }
+  },
+  "split": {
+    "train_valid_at_exclusive_end": "2023-01-01T00:00:00+03:00",
+    "test_origin_inclusive_start": "2023-07-01T00:00:00+03:00",
+    "train_stations": [
+      "CA02_Timau2",
+      "CA03_StormsBridge",
+      "CA05_Mukima",
+      "CA06_Juakali"
+    ],
+    "held_out_stations": [
+      "CA04_Likii",
+      "CA07_Doldol"
+    ]
+  },
+  "horizons": {
+    "6": {
+      "trained_samples": 29948,
+      "selected_alpha": 0.1,
+      "validation_station_balanced_mae_grid": {
+        "0.1": 0.13331129616358578,
+        "1.0": 0.1333162010559193,
+        "10.0": 0.13340488593583705,
+        "100.0": 0.13473175663672768,
+        "1000.0": 0.13945107849043936
+      },
+      "results": {
+        "validation": {
+          "samples": 10145,
+          "persistence": {
+            "mae_m3s": 0.1696756097007278,
+            "rmse_m3s": 0.46177906666556057,
+            "nse": 0.7914284315192082
+          },
+          "ridge": {
+            "mae_m3s": 0.15905636418813268,
+            "rmse_m3s": 0.44780464677680576,
+            "nse": 0.8038610637696353
+          },
+          "ridge_mae_skill_vs_persistence": 0.06258557450493463,
+          "per_station": {
+            "CA02_Timau2": {
+              "samples": 624,
+              "persistence": {
+                "mae_m3s": 0.04619501765491453,
+                "rmse_m3s": 0.0583819975246911,
+                "nse": -1.0411781363831047
+              },
+              "ridge": {
+                "mae_m3s": 0.040360362293926075,
+                "rmse_m3s": 0.051120105599184625,
+                "nse": -0.5649717129757741
+              },
+              "ridge_mae_skill_vs_persistence": 0.12630486267100116
+            },
+            "CA03_StormsBridge": {
+              "samples": 2947,
+              "persistence": {
+                "mae_m3s": 0.07649339534743242,
+                "rmse_m3s": 0.25822653083733765,
+                "nse": 0.6360207675847851
+              },
+              "ridge": {
+                "mae_m3s": 0.0814381545350877,
+                "rmse_m3s": 0.2485740878273248,
+                "nse": 0.6627231041660033
+              },
+              "ridge_mae_skill_vs_persistence": -0.06464295597281589
+            },
+            "CA05_Mukima": {
+              "samples": 3154,
+              "persistence": {
+                "mae_m3s": 0.2368375959812936,
+                "rmse_m3s": 0.6025350266781695,
+                "nse": 0.6584194311292682
+              },
+              "ridge": {
+                "mae_m3s": 0.22069134120426248,
+                "rmse_m3s": 0.5821943398026245,
+                "nse": 0.6810926577331202
+              },
+              "ridge_mae_skill_vs_persistence": 0.06817437371010315
+            },
+            "CA06_Juakali": {
+              "samples": 3420,
+              "persistence": {
+                "mae_m3s": 0.2105618583576998,
+                "rmse_m3s": 0.4895481869307319,
+                "nse": 0.8098259968740792
+              },
+              "ridge": {
+                "mae_m3s": 0.1907553266210669,
+                "rmse_m3s": 0.4780548268898898,
+                "nse": 0.8186507889066179
+              },
+              "ridge_mae_skill_vs_persistence": 0.0940651449940465
+            }
+          }
+        },
+        "later_seen_gauges": {
+          "samples": 12983,
+          "persistence": {
+            "mae_m3s": 0.13818646190268621,
+            "rmse_m3s": 0.3628410355559815,
+            "nse": 0.8692763759124754
+          },
+          "ridge": {
+            "mae_m3s": 0.12675201560322252,
+            "rmse_m3s": 0.3524140844353235,
+            "nse": 0.8766816237306497
+          },
+          "ridge_mae_skill_vs_persistence": 0.08274650166176245,
+          "per_station": {
+            "CA02_Timau2": {
+              "samples": 2538,
+              "persistence": {
+                "mae_m3s": 0.04815984889676911,
+                "rmse_m3s": 0.06279779935468512,
+                "nse": -0.9390304581106528
+              },
+              "ridge": {
+                "mae_m3s": 0.040570766252701694,
+                "rmse_m3s": 0.05299515062401962,
+                "nse": -0.3809184844634468
+              },
+              "ridge_mae_skill_vs_persistence": 0.1575811141005582
+            },
+            "CA03_StormsBridge": {
+              "samples": 2907,
+              "persistence": {
+                "mae_m3s": 0.06552864979907407,
+                "rmse_m3s": 0.2134126727250525,
+                "nse": 0.8718341320114951
+              },
+              "ridge": {
+                "mae_m3s": 0.07191311698312336,
+                "rmse_m3s": 0.2116179384971745,
+                "nse": 0.8739807379597175
+              },
+              "ridge_mae_skill_vs_persistence": -0.09743016533417892
+            },
+            "CA05_Mukima": {
+              "samples": 3818,
+              "persistence": {
+                "mae_m3s": 0.20024740856905882,
+                "rmse_m3s": 0.5045963567143998,
+                "nse": 0.8070242622193745
+              },
+              "ridge": {
+                "mae_m3s": 0.18401724801445635,
+                "rmse_m3s": 0.48929058748303206,
+                "nse": 0.818553660333293
+              },
+              "ridge_mae_skill_vs_persistence": 0.08105053978266696
+            },
+            "CA06_Juakali": {
+              "samples": 3720,
+              "persistence": {
+                "mae_m3s": 0.1926905235215054,
+                "rmse_m3s": 0.39983913792969156,
+                "nse": 0.8377692556810619
+              },
+              "ridge": {
+                "mae_m3s": 0.1696299811392868,
+                "rmse_m3s": 0.3883635348382672,
+                "nse": 0.8469478458333082
+              },
+              "ridge_mae_skill_vs_persistence": 0.11967657755439598
+            }
+          }
+        },
+        "later_held_out_gauges": {
+          "samples": 3809,
+          "persistence": {
+            "mae_m3s": 0.20174905880808608,
+            "rmse_m3s": 0.42019737713060773,
+            "nse": 0.8842786337261689
+          },
+          "ridge": {
+            "mae_m3s": 0.1845171878555279,
+            "rmse_m3s": 0.4135009313778177,
+            "nse": 0.8879376147189896
+          },
+          "ridge_mae_skill_vs_persistence": 0.08541239822560964,
+          "per_station": {
+            "CA04_Likii": {
+              "samples": 551,
+              "persistence": {
+                "mae_m3s": 0.03303308802177859,
+                "rmse_m3s": 0.08314492264009685,
+                "nse": 0.8537310854905502
+              },
+              "ridge": {
+                "mae_m3s": 0.03519230501126072,
+                "rmse_m3s": 0.08071902622680549,
+                "nse": 0.8621418648478028
+              },
+              "ridge_mae_skill_vs_persistence": -0.0653652782343137
+            },
+            "CA07_Doldol": {
+              "samples": 3258,
+              "persistence": {
+                "mae_m3s": 0.2302826683548189,
+                "rmse_m3s": 0.4530539445828548,
+                "nse": 0.8472203418021551
+              },
+              "ridge": {
+                "mae_m3s": 0.20977133470856385,
+                "rmse_m3s": 0.4458678193285297,
+                "nse": 0.8520285402074675
+              },
+              "ridge_mae_skill_vs_persistence": 0.08907024481169912
+            }
+          }
+        }
+      }
+    },
+    "12": {
+      "trained_samples": 29599,
+      "selected_alpha": 0.1,
+      "validation_station_balanced_mae_grid": {
+        "0.1": 0.192199611738393,
+        "1.0": 0.1922014055620641,
+        "10.0": 0.19225408459260857,
+        "100.0": 0.19278029411278244,
+        "1000.0": 0.19442491207668822
+      },
+      "results": {
+        "validation": {
+          "samples": 10051,
+          "persistence": {
+            "mae_m3s": 0.2512609412369076,
+            "rmse_m3s": 0.5926569404138532,
+            "nse": 0.6777685678560896
+          },
+          "ridge": {
+            "mae_m3s": 0.23428062298244956,
+            "rmse_m3s": 0.5665506095651724,
+            "nse": 0.7055316827809106
+          },
+          "ridge_mae_skill_vs_persistence": 0.06758041329809295,
+          "per_station": {
+            "CA02_Timau2": {
+              "samples": 608,
+              "persistence": {
+                "mae_m3s": 0.05233754279057018,
+                "rmse_m3s": 0.06350693869914945,
+                "nse": -1.3595642322603925
+              },
+              "ridge": {
+                "mae_m3s": 0.04155993966914886,
+                "rmse_m3s": 0.051921834338561616,
+                "nse": -0.5772099265976836
+              },
+              "ridge_mae_skill_vs_persistence": 0.2059248972491532
+            },
+            "CA03_StormsBridge": {
+              "samples": 2908,
+              "persistence": {
+                "mae_m3s": 0.11157038339253497,
+                "rmse_m3s": 0.32534081869726356,
+                "nse": 0.48612654781679765
+              },
+              "ridge": {
+                "mae_m3s": 0.11535259736440708,
+                "rmse_m3s": 0.30161095478896344,
+                "nse": 0.5583550242399069
+              },
+              "ridge_mae_skill_vs_persistence": -0.03389980258977188
+            },
+            "CA05_Mukima": {
+              "samples": 3140,
+              "persistence": {
+                "mae_m3s": 0.3491886528237792,
+                "rmse_m3s": 0.7665896023104573,
+                "nse": 0.49417712614995746
+              },
+              "ridge": {
+                "mae_m3s": 0.32671340798585236,
+                "rmse_m3s": 0.732172994108032,
+                "nse": 0.5385761610518471
+              },
+              "ridge_mae_skill_vs_persistence": 0.06436419011951444
+            },
+            "CA06_Juakali": {
+              "samples": 3395,
+              "persistence": {
+                "mae_m3s": 0.31596566998036324,
+                "rmse_m3s": 0.6363626493911355,
+                "nse": 0.6943601860349231
+              },
+              "ridge": {
+                "mae_m3s": 0.28517250193416377,
+                "rmse_m3s": 0.6132330019750454,
+                "nse": 0.71617437554808
+              },
+              "ridge_mae_skill_vs_persistence": 0.0974573220189181
+            }
+          }
+        },
+        "later_seen_gauges": {
+          "samples": 12803,
+          "persistence": {
+            "mae_m3s": 0.20942694791319155,
+            "rmse_m3s": 0.4764571905822327,
+            "nse": 0.7743723196710568
+          },
+          "ridge": {
+            "mae_m3s": 0.18797529983316028,
+            "rmse_m3s": 0.45926632814793095,
+            "nse": 0.7903601605607272
+          },
+          "ridge_mae_skill_vs_persistence": 0.10243021871723546,
+          "per_station": {
+            "CA02_Timau2": {
+              "samples": 2525,
+              "persistence": {
+                "mae_m3s": 0.06504267204620462,
+                "rmse_m3s": 0.0771540597927194,
+                "nse": -1.8987706779275193
+              },
+              "ridge": {
+                "mae_m3s": 0.046875568489082746,
+                "rmse_m3s": 0.0581054298612656,
+                "nse": -0.6441056807756702
+              },
+              "ridge_mae_skill_vs_persistence": 0.2793105354622645
+            },
+            "CA03_StormsBridge": {
+              "samples": 2824,
+              "persistence": {
+                "mae_m3s": 0.10181776824218307,
+                "rmse_m3s": 0.2875968634421747,
+                "nse": 0.7527374440178265
+              },
+              "ridge": {
+                "mae_m3s": 0.10709488268001259,
+                "rmse_m3s": 0.2735948726518397,
+                "nse": 0.776227882227047
+              },
+              "ridge_mae_skill_vs_persistence": -0.051829013039034644
+            },
+            "CA05_Mukima": {
+              "samples": 3773,
+              "persistence": {
+                "mae_m3s": 0.3041164378125276,
+                "rmse_m3s": 0.656720222386002,
+                "nse": 0.6746949554382722
+              },
+              "ridge": {
+                "mae_m3s": 0.27859568869208357,
+                "rmse_m3s": 0.6361050395393938,
+                "nse": 0.6947977780005595
+              },
+              "ridge_mae_skill_vs_persistence": 0.08391769055303844
+            },
+            "CA06_Juakali": {
+              "samples": 3681,
+              "persistence": {
+                "mae_m3s": 0.29396788096531734,
+                "rmse_m3s": 0.529128053198372,
+                "nse": 0.7144277105947148
+              },
+              "ridge": {
+                "mae_m3s": 0.2539281367034584,
+                "rmse_m3s": 0.5090592623549418,
+                "nse": 0.7356792998547101
+              },
+              "ridge_mae_skill_vs_persistence": 0.13620448645742667
+            }
+          }
+        },
+        "later_held_out_gauges": {
+          "samples": 3759,
+          "persistence": {
+            "mae_m3s": 0.3100150239425379,
+            "rmse_m3s": 0.5775320395866916,
+            "nse": 0.7788356285191521
+          },
+          "ridge": {
+            "mae_m3s": 0.27687630532735014,
+            "rmse_m3s": 0.5587663773387831,
+            "nse": 0.7929746481560855
+          },
+          "ridge_mae_skill_vs_persistence": 0.10689391176516039,
+          "per_station": {
+            "CA04_Likii": {
+              "samples": 537,
+              "persistence": {
+                "mae_m3s": 0.05086829515828678,
+                "rmse_m3s": 0.10659806747066089,
+                "nse": 0.7517166415257814
+              },
+              "ridge": {
+                "mae_m3s": 0.05633605646453805,
+                "rmse_m3s": 0.1031316423665479,
+                "nse": 0.7676017697877666
+              },
+              "ridge_mae_skill_vs_persistence": -0.10748858968513186
+            },
+            "CA07_Doldol": {
+              "samples": 3222,
+              "persistence": {
+                "mae_m3s": 0.35320614540657974,
+                "rmse_m3s": 0.6222860608615715,
+                "nse": 0.7081429012205391
+              },
+              "ridge": {
+                "mae_m3s": 0.3136330134711522,
+                "rmse_m3s": 0.6020662914016652,
+                "nse": 0.7268012297050912
+              },
+              "ridge_mae_skill_vs_persistence": 0.112039760491354
+            }
+          }
+        }
+      }
+    },
+    "24": {
+      "trained_samples": 29193,
+      "selected_alpha": 10.0,
+      "validation_station_balanced_mae_grid": {
+        "0.1": 0.24191433012604432,
+        "1.0": 0.24190973692514214,
+        "10.0": 0.24190549710047965,
+        "100.0": 0.24193446094742854,
+        "1000.0": 0.24197898884784927
+      },
+      "results": {
+        "validation": {
+          "samples": 9951,
+          "persistence": {
+            "mae_m3s": 0.3149302555238553,
+            "rmse_m3s": 0.6745819477814922,
+            "nse": 0.5970161755790245
+          },
+          "ridge": {
+            "mae_m3s": 0.3006957560443675,
+            "rmse_m3s": 0.6474581589749706,
+            "nse": 0.6287712524790919
+          },
+          "ridge_mae_skill_vs_persistence": 0.045198894770558384,
+          "per_station": {
+            "CA02_Timau2": {
+              "samples": 619,
+              "persistence": {
+                "mae_m3s": 0.019195555344641894,
+                "rmse_m3s": 0.028134887333406442,
+                "nse": 0.45173804255410344
+              },
+              "ridge": {
+                "mae_m3s": 0.028229980824449278,
+                "rmse_m3s": 0.03587896161749487,
+                "nse": 0.10838476091866556
+              },
+              "ridge_mae_skill_vs_persistence": -0.47065194611987016
+            },
+            "CA03_StormsBridge": {
+              "samples": 2875,
+              "persistence": {
+                "mae_m3s": 0.12749881351636522,
+                "rmse_m3s": 0.34016476426187015,
+                "nse": 0.4822699375591524
+              },
+              "ridge": {
+                "mae_m3s": 0.14683432999790813,
+                "rmse_m3s": 0.32855833414717306,
+                "nse": 0.5169971335091985
+              },
+              "ridge_mae_skill_vs_persistence": -0.15165252090021286
+            },
+            "CA05_Mukima": {
+              "samples": 3095,
+              "persistence": {
+                "mae_m3s": 0.4522915221647819,
+                "rmse_m3s": 0.8758942552782608,
+                "nse": 0.3624062578552171
+              },
+              "ridge": {
+                "mae_m3s": 0.4193951329561935,
+                "rmse_m3s": 0.831621914206748,
+                "nse": 0.42523205425503063
+              },
+              "ridge_mae_skill_vs_persistence": 0.07273271241330803
+            },
+            "CA06_Juakali": {
+              "samples": 3362,
+              "persistence": {
+                "mae_m3s": 0.4032086775728733,
+                "rmse_m3s": 0.7359010971112805,
+                "nse": 0.6050591020557043
+              },
+              "ridge": {
+                "mae_m3s": 0.3731625446233678,
+                "rmse_m3s": 0.715228769411159,
+                "nse": 0.6269361576272559
+              },
+              "ridge_mae_skill_vs_persistence": 0.07451757519299718
+            }
+          }
+        },
+        "later_seen_gauges": {
+          "samples": 12591,
+          "persistence": {
+            "mae_m3s": 0.27096018894200685,
+            "rmse_m3s": 0.6001769701839398,
+            "nse": 0.6558238835339288
+          },
+          "ridge": {
+            "mae_m3s": 0.25136567402932836,
+            "rmse_m3s": 0.576388974959256,
+            "nse": 0.6825660256744988
+          },
+          "ridge_mae_skill_vs_persistence": 0.07231510647076012,
+          "per_station": {
+            "CA02_Timau2": {
+              "samples": 2525,
+              "persistence": {
+                "mae_m3s": 0.01751281197359736,
+                "rmse_m3s": 0.027871236490068313,
+                "nse": 0.6124825546137405
+              },
+              "ridge": {
+                "mae_m3s": 0.027811546210323085,
+                "rmse_m3s": 0.03575592940895967,
+                "nse": 0.36221407876630596
+              },
+              "ridge_mae_skill_vs_persistence": -0.5880685667300196
+            },
+            "CA03_StormsBridge": {
+              "samples": 2691,
+              "persistence": {
+                "mae_m3s": 0.14064479030489596,
+                "rmse_m3s": 0.35452228260031926,
+                "nse": 0.5987542412305804
+              },
+              "ridge": {
+                "mae_m3s": 0.1477328490660671,
+                "rmse_m3s": 0.3311099538880837,
+                "nse": 0.6500001528078809
+              },
+              "ridge_mae_skill_vs_persistence": -0.05039688100643702
+            },
+            "CA05_Mukima": {
+              "samples": 3762,
+              "persistence": {
+                "mae_m3s": 0.42870143736266175,
+                "rmse_m3s": 0.8403456164132735,
+                "nse": 0.5182729100396388
+              },
+              "ridge": {
+                "mae_m3s": 0.39600757295387334,
+                "rmse_m3s": 0.8128792546033325,
+                "nse": 0.549248405267271
+              },
+              "ridge_mae_skill_vs_persistence": 0.07626254908292018
+            },
+            "CA06_Juakali": {
+              "samples": 3613,
+              "persistence": {
+                "mae_m3s": 0.3808995158224928,
+                "rmse_m3s": 0.6525726048543157,
+                "nse": 0.5558057662704883
+              },
+              "ridge": {
+                "mae_m3s": 0.33417975677634904,
+                "rmse_m3s": 0.6222544939256321,
+                "nse": 0.5961209519751034
+              },
+              "ridge_mae_skill_vs_persistence": 0.12265638864165995
+            }
+          }
+        },
+        "later_held_out_gauges": {
+          "samples": 3684,
+          "persistence": {
+            "mae_m3s": 0.3956916794245385,
+            "rmse_m3s": 0.7165437112317844,
+            "nse": 0.6544105482349796
+          },
+          "ridge": {
+            "mae_m3s": 0.34876808890522787,
+            "rmse_m3s": 0.6853351141518437,
+            "nse": 0.6838588207238124
+          },
+          "ridge_mae_skill_vs_persistence": 0.1185862451986669,
+          "per_station": {
+            "CA04_Likii": {
+              "samples": 520,
+              "persistence": {
+                "mae_m3s": 0.06805686137820512,
+                "rmse_m3s": 0.12329161461387078,
+                "nse": 0.6533198588734626
+              },
+              "ridge": {
+                "mae_m3s": 0.07785628492903797,
+                "rmse_m3s": 0.11734364991902199,
+                "nse": 0.6859628193384733
+              },
+              "ridge_mae_skill_vs_persistence": -0.1439887669279305
+            },
+            "CA07_Doldol": {
+              "samples": 3164,
+              "persistence": {
+                "mae_m3s": 0.44953810969764013,
+                "rmse_m3s": 0.7715692605097901,
+                "nse": 0.5429050550503665
+              },
+              "ridge": {
+                "mae_m3s": 0.3932921527698356,
+                "rmse_m3s": 0.7379792053283075,
+                "nse": 0.5818377406803708
+              },
+              "ridge_mae_skill_vs_persistence": 0.12511944085371463
+            }
+          }
+        }
+      }
+    }
+  }
+}
