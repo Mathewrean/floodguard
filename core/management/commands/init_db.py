@@ -1,4 +1,5 @@
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.contrib.auth.models import User, Group
 from django.contrib.gis.geos import Point, Polygon
@@ -22,13 +23,13 @@ NAIROBI_LOCATIONS = [
 
 
 class Command(BaseCommand):
-    help = 'Initialise database with real flood zone data from Open-Meteo API'
+    help = 'Reset a development database and seed Nairobi flood zones and demo accounts'
 
     def add_arguments(self, parser):
         parser.add_argument(
             '--skip-confirmation',
             action='store_true',
-            help='Skip confirmation prompt',
+            help='Explicitly allow resetting the development database',
         )
 
     def handle(self, *args, **options):
@@ -41,6 +42,11 @@ class Command(BaseCommand):
                 )
             )
             return
+        if not settings.DEBUG or not getattr(settings, 'FLOODGUARD_ALLOW_DEV_RESET', False):
+            raise CommandError(
+                'init_db requires DEBUG=True and FLOODGUARD_ALLOW_DEV_RESET=True '
+                'on a disposable development database.'
+            )
 
         with transaction.atomic():
             # STEP 1 — Purge all existing poor-quality seed data
@@ -121,7 +127,7 @@ class Command(BaseCommand):
             if not User.objects.filter(username='responder').exists():
                 responder = User.objects.create_user(
                     username='responder',
-                    password='responder123',
+                    password=None,
                     email='responder@floodguard.ke',
                     first_name='Jane',
                     last_name='Wanjiku'
@@ -135,14 +141,14 @@ class Command(BaseCommand):
                     }
                 )
                 self.stdout.write(
-                    self.style.SUCCESS('Created test responder user: responder / responder123')
+                    self.style.SUCCESS('Created test responder user: responder')
                 )
 
             # Create admin user if not exists
             if not User.objects.filter(username='admin').exists():
                 admin_user = User.objects.create_superuser(
                     username='admin',
-                    password='admin123',
+                    password=None,
                     email='admin@floodguard.ke',
                     first_name='Admin',
                     last_name='User'
@@ -155,14 +161,14 @@ class Command(BaseCommand):
                     }
                 )
                 self.stdout.write(
-                    self.style.SUCCESS('Created admin user: admin / admin123')
+                    self.style.SUCCESS('Created admin user: admin')
                 )
 
             # Create citizen test user if not exists
             if not User.objects.filter(username='citizen').exists():
                 citizen = User.objects.create_user(
                     username='citizen',
-                    password='citizen123',
+                    password=None,
                     email='citizen@floodguard.ke',
                     first_name='John',
                     last_name='Otieno'
@@ -175,13 +181,14 @@ class Command(BaseCommand):
                     }
                 )
                 self.stdout.write(
-                    self.style.SUCCESS('Created citizen user: citizen / citizen123')
+                    self.style.SUCCESS('Created citizen user: citizen')
+                )
 
             # Create authority user if not exists
             if not User.objects.filter(username='authority').exists():
                 authority_user = User.objects.create_user(
                     username='authority',
-                    password='authority123',
+                    password=None,
                     email='authority@floodguard.ke',
                     first_name='Sarah',
                     last_name='Ochieng'
@@ -194,14 +201,14 @@ class Command(BaseCommand):
                     }
                 )
                 self.stdout.write(
-                    self.style.SUCCESS('Created authority user: authority / authority123 (role: govt_national)')
+                    self.style.SUCCESS('Created authority user: authority (role: govt_national)')
                 )
 
             # Create super admin user if not exists
             if not User.objects.filter(username='superadmin').exists():
                 superadmin_user = User.objects.create_superuser(
                     username='superadmin',
-                    password='superadmin123',
+                    password=None,
                     email='superadmin@floodguard.ke',
                     first_name='Super',
                     last_name='Admin'
@@ -214,8 +221,7 @@ class Command(BaseCommand):
                     }
                 )
                 self.stdout.write(
-                    self.style.SUCCESS('Created super admin user: superadmin / superadmin123 (role: super_admin)')
-                )
+                    self.style.SUCCESS('Created super admin user: superadmin (role: super_admin)')
                 )
 
         # STEP 6 — Print startup summary table
@@ -228,5 +234,5 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f'│  Alert Zones Created    │  {len(zones_created):<13} │'))
         self.stdout.write(self.style.SUCCESS(f'│  Flood Readings Created │  {len(readings_created):<13} │'))
         self.stdout.write(self.style.SUCCESS(f'│  High Risk Zones        │  {high_risk_count:<13} │'))
-        self.stdout.write(self.style.SUCCESS('│  Test Users Available   │  admin/responder/citizen │'))
+        self.stdout.write(self.style.SUCCESS('│  New demo logins        │  Passwords disabled     │'))
         self.stdout.write(self.style.SUCCESS('└─────────────────────────┴───────────────────┘'))

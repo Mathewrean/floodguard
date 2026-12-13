@@ -27,11 +27,15 @@ pip install -r requirements.txt
 # 3. Initialize database
 python manage.py migrate
 
-# 4. Create global zones (recommended for worldwide coverage)
+# 4. Choose one seeding option on a disposable development database.
+# For worldwide coverage:
 python manage.py populate_global_zones --skip-confirmation
 
-# 5. For Nairobi-specific data with Open-Meteo integration
-python manage.py init_db --skip-confirmation
+# OR for Nairobi-specific data with Open-Meteo integration:
+# Set DEBUG=True only in the development configuration. This deletes existing
+# flood and incident records. New demo accounts cannot log in until you set
+# passwords explicitly with manage.py changepassword.
+FLOODGUARD_ALLOW_DEV_RESET=True python manage.py init_db --skip-confirmation
 
 # 6. Run development server
 python manage.py runserver

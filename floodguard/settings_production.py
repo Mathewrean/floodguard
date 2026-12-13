@@ -8,6 +8,7 @@ from .settings import *  # noqa
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = False
+FLOODGUARD_ALLOW_DEV_RESET = False
 
 # Allowed hosts for production - configure via ALLOWED_HOSTS env var
 ALLOWED_HOSTS = project_config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=csv_config)

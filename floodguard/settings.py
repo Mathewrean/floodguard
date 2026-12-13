@@ -55,6 +55,7 @@ SECRET_KEY = project_config('SECRET_KEY', default=os.environ.get('SECRET_KEY', '
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = project_config('DEBUG', default=False, cast=bool)
+FLOODGUARD_ALLOW_DEV_RESET = project_config('FLOODGUARD_ALLOW_DEV_RESET', default=False, cast=bool)
 
 ALLOWED_HOSTS = project_config('ALLOWED_HOSTS', default='', cast=csv_config)
 
