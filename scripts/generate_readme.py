@@ -19,7 +19,6 @@ import sys
 import json
 import argparse
 import subprocess
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -149,7 +148,21 @@ class ProjectParser:
             "migration_files": 0
         }
 
-        for path in self.root.rglob("*"):
+        try:
+            listing = subprocess.check_output(
+                ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                cwd=self.root,
+                stderr=subprocess.DEVNULL,
+            )
+            paths = (self.root / name for name in set(listing.decode().split("\0")) if name)
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            paths = (
+                path for path in self.root.rglob("*")
+                if not any(part.startswith(".") or part in {"venv", "node_modules", "staticfiles"}
+                           for part in path.relative_to(self.root).parts)
+            )
+
+        for path in paths:
             if path.is_file():
                 suffix = path.suffix.lower()
                 if suffix == ".py":
@@ -279,7 +292,6 @@ class ProjectParser:
         """Run all parsers and collect data."""
         self.data = {
             "project": "FloodGuard",
-            "generated_at": datetime.now().isoformat(),
             "structure": {},
             "dependencies": {},
             "settings": {},
@@ -341,8 +353,7 @@ class ReadmeGenerator:
 
     def _generate_header(self) -> str:
         """Generate project title and badge section."""
-        data = self.data
-        return f"""# FloodGuard
+        return """# FloodGuard
 
 > AI-Powered Flood Prediction and Early Warning System
 
@@ -351,8 +362,6 @@ class ReadmeGenerator:
 ![ PostGIS](https://img.shields.io/badge/PostGIS-3.4-cyan?logo=postgresql)
 ![ Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)
 ![ License](https://img.shields.io/badge/license-MIT-green)
-
-**Last updated:** {data['generated_at'][:10]}
 
 A comprehensive flood monitoring and alert system leveraging geospatial analytics, machine learning, and real-time data processing to provide early warnings for potential flooding events.
 

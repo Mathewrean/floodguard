@@ -8,8 +8,6 @@
 ![ Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)
 ![ License](https://img.shields.io/badge/license-MIT-green)
 
-**Last updated:** 2026-08-18
-
 A comprehensive flood monitoring and alert system leveraging geospatial analytics, machine learning, and real-time data processing to provide early warnings for potential flooding events.
 
 ---
@@ -245,7 +243,7 @@ Privacy and security notes:
 
 ## Testing
 
-FloodGuard has comprehensive test coverage with 36 test files.
+FloodGuard has comprehensive test coverage with 45 test files.
 
 ### Running Tests
 
@@ -280,10 +278,16 @@ Current test files:
   - `tests/integration/test_api.py`
   - `tests/integration/test_celery.py`
   - `tests/unit/test_audit_fixes.py`
+  - `tests/unit/test_audit_regression.py`
+  - `tests/unit/test_cache_keys.py`
   - `tests/unit/test_data_sources.py`
   - `tests/unit/test_dynamic_zoning_engine.py`
   - `tests/unit/test_emergency_acknowledgment.py`
+  - `tests/unit/test_enhancements.py`
   - `tests/unit/test_geographic_clustering.py`
+  - `tests/unit/test_graphhopper_contract.py`
+  - `tests/unit/test_h3_integration.py`
+  - `tests/unit/test_h3_risk_normalization.py`
   - `tests/unit/test_hydrology.py`
   - `tests/unit/test_location_search.py`
   - `tests/unit/test_manual_override.py`
@@ -292,6 +296,8 @@ Current test files:
   - `tests/unit/test_registration.py`
   - `tests/unit/test_serializers.py`
   - `tests/unit/test_sms_delivery_tracking.py`
+  - `tests/unit/test_static_configuration.py`
+  - `tests/unit/test_theme_defaults.py`
   - `tests/unit/test_zone_boundary_validation.py`
   - `tests/validation/test_500_zone_validation.py`
   - `tests/validation/test_ai_dss_validation.py`
