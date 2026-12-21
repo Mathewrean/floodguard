@@ -10,12 +10,12 @@ import json
 import math
 from .models import AlertZone, FloodReading, IncidentReport, AlertLog, UserProfile, FloodPrediction
 from .permissions import has_admin_role, is_authority_user, IsAuthority
-from django.contrib.gis.geos import LineString, Point, Polygon
+from django.contrib.gis.geos import Point, Polygon
 from datetime import timedelta
 import logging
 from django.utils import timezone
 from django.conf import settings
-from django.db.models import Sum as models_Sum
+from django.db.models import Count, Q, Sum as models_Sum
 
 try:
     from groq import Groq
@@ -721,6 +721,8 @@ def _parse_route_coord(value, label):
     else:
         raise ValueError(f'{label} must include latitude and longitude')
 
+    if isinstance(lat, bool) or isinstance(lng, bool):
+        raise ValueError(f'{label} has invalid latitude or longitude')
     lat = float(lat)
     lng = float(lng)
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
@@ -728,375 +730,148 @@ def _parse_route_coord(value, label):
     return {'lat': lat, 'lng': lng}
 
 
-def _haversine_m(a, b):
-    radius = 6371000
-    lat1 = math.radians(a['lat'])
-    lat2 = math.radians(b['lat'])
-    dlat = math.radians(b['lat'] - a['lat'])
-    dlng = math.radians(b['lng'] - a['lng'])
-    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2
-    return 2 * radius * math.asin(math.sqrt(h))
-
-
-def _line_for_points(points):
-    return LineString([(point['lng'], point['lat']) for point in points], srid=4326)
-
-
-def _snap_to_navigable(coord):
-    point = Point(coord['lng'], coord['lat'], srid=4326)
-    high_risk_zone = AlertZone.objects.filter(risk_score__gt=0.7, polygon__covers=point).order_by('-risk_score').first()
-    if not high_risk_zone:
-        return {
-            'coordinate': coord,
-            'status': 'SNAPPED',
-            'edge_id': 'pedestrian_network_estimate',
-            'confidence': 0.92,
-            'note': 'Coordinate accepted within the supported navigable area.',
-        }
-
-    min_lng, min_lat, max_lng, max_lat = high_risk_zone.polygon.extent
-    candidates = [
-        {'lat': max_lat + 0.002, 'lng': coord['lng']},
-        {'lat': min_lat - 0.002, 'lng': coord['lng']},
-        {'lat': coord['lat'], 'lng': max_lng + 0.002},
-        {'lat': coord['lat'], 'lng': min_lng - 0.002},
-    ]
-    snapped = min(candidates, key=lambda candidate: _haversine_m(coord, candidate))
-    return {
-        'coordinate': snapped,
-        'status': 'SNAPPED_WITH_RISK_OFFSET',
-        'edge_id': f'zone-{high_risk_zone.id}-perimeter',
-        'confidence': 0.74,
-        'note': f'Point was inside high-risk zone {high_risk_zone.name}; shifted to nearest safer perimeter estimate.',
-    }
-
-
-def _candidate_detours(origin, destination):
-    direct_line = _line_for_points([origin, destination])
-    candidates = [{'profile': 'fastest', 'waypoints': [origin, destination]}]
-    risky_zones = AlertZone.objects.filter(risk_score__gt=0.35, polygon__intersects=direct_line).order_by('-risk_score')[:4]
-
-    for zone in risky_zones:
-        min_lng, min_lat, max_lng, max_lat = zone.polygon.extent
-        padding = 0.006 + (zone.risk_score * 0.004)
-        detours = {
-            'north': {'lat': max_lat + padding, 'lng': (min_lng + max_lng) / 2},
-            'south': {'lat': min_lat - padding, 'lng': (min_lng + max_lng) / 2},
-            'east': {'lat': (min_lat + max_lat) / 2, 'lng': max_lng + padding},
-            'west': {'lat': (min_lat + max_lat) / 2, 'lng': min_lng - padding},
-        }
-        for name, waypoint in detours.items():
-            candidates.append({
-                'profile': f'{name}_detour',
-                'waypoints': [origin, waypoint, destination],
-                'detour_zone': zone.name,
-            })
-
-    return candidates
-
-
-def _score_route(points, weights):
-    distance_m = sum(_haversine_m(points[index], points[index + 1]) for index in range(len(points) - 1))
-    risk_exposure = 0.0
-    crossed_zones = []
-
-    for index in range(len(points) - 1):
-        segment = _line_for_points([points[index], points[index + 1]])
-        for zone in AlertZone.objects.filter(polygon__intersects=segment):
-            exposure = float(zone.risk_score or 0)
-            risk_exposure += exposure
-            if zone.name not in crossed_zones:
-                crossed_zones.append(zone.name)
-
-    try:
-        from core.h3_risk import get_risk_for_route
-        h3_risk = get_risk_for_route([[point['lat'], point['lng']] for point in points])
-        h3_avg_risk = h3_risk.get('avg_risk', 0.0)
-        h3_max_risk = h3_risk.get('max_risk', 0.0)
-        risk_exposure = max(risk_exposure, h3_avg_risk * len(points))
-        if h3_max_risk > 0.7 and not any('H3' in z for z in crossed_zones):
-            crossed_zones.append('H3 High Risk Cells')
-    except Exception:
-        h3_avg_risk = 0.0
-        h3_max_risk = 0.0
-
-    low_light_penalty = 0.18 if distance_m > 1800 else 0.08
-    isolation_penalty = 0.10 if len(points) <= 2 else 0.04
-    confidence_penalty = 0.06 if not crossed_zones else 0.12
-    safety_cost = (
-        distance_m * weights['distance']
-        + risk_exposure * 1000 * weights['risk']
-        + low_light_penalty * 400 * weights['lighting']
-        + isolation_penalty * 350 * weights['flow']
-        + confidence_penalty * 250 * weights['confidence']
-    )
-    safety_score = max(0, min(100, 100 - (risk_exposure * 24) - (low_light_penalty * 12) - (isolation_penalty * 10)))
-
-    return {
-        'distance_m': round(distance_m, 1),
-        'duration_min': round(distance_m / 75, 1),
-        'risk_exposure': round(risk_exposure, 3),
-        'safety_cost': round(safety_cost, 2),
-        'safety_score': round(safety_score, 1),
-        'crossed_zones': crossed_zones,
-        'h3_risk': {
-            'avg_risk': round(h3_avg_risk, 3),
-            'max_risk': round(h3_max_risk, 3),
-        }
-    }
-
-
-def _route_weights(profile):
-    profiles = {
-        'fastest': {'distance': 1.0, 'risk': 0.35, 'lighting': 0.2, 'flow': 0.2, 'confidence': 0.1},
-        'balanced': {'distance': 1.0, 'risk': 0.75, 'lighting': 0.45, 'flow': 0.35, 'confidence': 0.2},
-        'safest': {'distance': 1.0, 'risk': 1.35, 'lighting': 0.8, 'flow': 0.7, 'confidence': 0.35},
-    }
-    return profiles.get(profile, profiles['balanced'])
-
-
 @api_view(['GET', 'POST'])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([AnonRateThrottle])
 def safe_route_view(request):
-    """
-    Safe route recommendation with flood risk overlay.
-    
-    GET: Uses GraphHopper API + H3 flood risk overlay (if configured)
-    POST: Uses internal prototype routing engine (fallback)
-    """
-    if request.method == 'GET':
-        return _safe_route_graphhopper(request)
-    
-    # POST: existing prototype behavior
-    try:
-        raw_origin = _parse_route_coord(request.data.get('origin'), 'origin')
-        raw_destination = _parse_route_coord(request.data.get('destination'), 'destination')
-    except (TypeError, ValueError) as exc:
-        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
-    snapped_origin = _snap_to_navigable(raw_origin)
-    snapped_destination = _snap_to_navigable(raw_destination)
-    origin = snapped_origin['coordinate']
-    destination = snapped_destination['coordinate']
-    requested_profile = request.data.get('profile', 'balanced')
-
-    route_options = []
-    for candidate in _candidate_detours(origin, destination):
-        profile = candidate['profile'] if candidate['profile'] in {'fastest', 'balanced', 'safest'} else requested_profile
-        metrics = _score_route(candidate['waypoints'], _route_weights(profile))
-        route_options.append({
-            **metrics,
-            'id': candidate['profile'],
-            'profile': profile,
-            'label': candidate['profile'].replace('_', ' ').title(),
-            'geometry': [[point['lat'], point['lng']] for point in candidate['waypoints']],
-            'detour_zone': candidate.get('detour_zone'),
-        })
-
-    direct = [route for route in route_options if route['id'] == 'fastest']
-    sorted_by_safety = sorted(route_options, key=lambda route: (-route['safety_score'], route['safety_cost']))
-    sorted_by_cost = sorted(route_options, key=lambda route: route['safety_cost'])
-    selected = []
-    if direct:
-        selected.append({**direct[0], 'profile': 'fastest', 'label': 'Fastest'})
-    if sorted_by_cost:
-        selected.append({**sorted_by_cost[0], 'profile': 'balanced', 'label': 'Balanced'})
-    if sorted_by_safety:
-        selected.append({**sorted_by_safety[0], 'profile': 'safest', 'label': 'Safest'})
-
-    unique_routes = []
-    seen = set()
-    for route in selected:
-        route_key = tuple(tuple(point) for point in route['geometry'])
-        if route_key not in seen:
-            seen.add(route_key)
-            unique_routes.append(route)
-
-    return Response({
-        'origin': snapped_origin,
-        'destination': snapped_destination,
-        'routes': unique_routes,
-        'engine': {
-            'algorithm': 'SCF-weighted A* prototype over generated pedestrian candidate graph',
-            'weights_profile': requested_profile,
-            'updated_at': timezone.now().isoformat(),
+    """Compare road-provider alternatives against mapped flood zones, without a synthetic fallback."""
+    if request.method == 'POST':
+        try:
+            origin = _parse_route_coord(request.data.get('origin'), 'origin')
+            destination = _parse_route_coord(request.data.get('destination'), 'destination')
+        except (TypeError, ValueError):
+            return Response({'error': 'Set valid origin and destination coordinates'}, status=400)
+        values = {
+            'origin_lat': origin['lat'], 'origin_lon': origin['lng'],
+            'dest_lat': destination['lat'], 'dest_lon': destination['lng'],
+            'vehicle': request.data.get('vehicle', 'car'),
         }
-    })
+    else:
+        values = request.query_params
+    response = _safe_route_graphhopper(values)
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
-def _safe_route_graphhopper(request):
-    """
-    GraphHopper-based safe route with H3 flood risk overlay.
-    """
-    origin_lat = request.GET.get('origin_lat')
-    origin_lon = request.GET.get('origin_lon')
-    dest_lat = request.GET.get('dest_lat')
-    dest_lon = request.GET.get('dest_lon')
-    vehicle = request.GET.get('vehicle', getattr(settings, 'SAFE_ROUTE_DEFAULT_VEHICLE', 'car'))
-    if vehicle not in {'car', 'bike', 'foot'}:
-        return Response({'error': 'Unsupported routing profile'}, status=status.HTTP_400_BAD_REQUEST)
+def _safe_route_graphhopper(values):
+    import requests
+    from core.route_assessment import assess_route, valid_lonlat
 
-    if not all([origin_lat, origin_lon, dest_lat, dest_lon]):
-        return Response({
-            'error': 'Missing required parameters: origin_lat, origin_lon, dest_lat, dest_lon'
-        }, status=status.HTTP_400_BAD_REQUEST)
+    origin = values.get('origin_lat'), values.get('origin_lon')
+    destination = values.get('dest_lat'), values.get('dest_lon')
+    profile = values.get('vehicle', getattr(settings, 'SAFE_ROUTE_DEFAULT_VEHICLE', 'car'))
+    if profile not in ('car', 'bike', 'foot'):
+        return Response({'error': 'Unsupported routing profile'}, status=400)
+    if not valid_lonlat(origin[1], origin[0]) or not valid_lonlat(destination[1], destination[0]):
+        return Response({'error': 'Set valid origin and destination coordinates'}, status=400)
+    origin, destination = tuple(map(float, origin)), tuple(map(float, destination))
+    if origin == destination:
+        return Response({'error': 'Start and destination must be different'}, status=400)
+
+    key = getattr(settings, 'GRAPHOPPER_API_KEY', '')
+    if not key:
+        return Response({'error': 'Road routing is unavailable in this environment'}, status=503)
 
     try:
-        origin_lat = float(origin_lat)
-        origin_lon = float(origin_lon)
-        dest_lat = float(dest_lat)
-        dest_lon = float(dest_lon)
-    except (ValueError, TypeError):
-        return Response({'error': 'Invalid coordinate format'}, status=status.HTTP_400_BAD_REQUEST)
-
-    api_key = getattr(settings, 'GRAPHOPPER_API_KEY', '')
-    if not api_key:
-        return Response({
-            'error': 'GraphHopper API key not configured. Set GRAPHOPPER_API_KEY in .env',
-            'fallback': 'POST to /api/v1/safe-route/ for prototype routing'
-        }, status=status.HTTP_501_NOT_IMPLEMENTED)
-
-    # GraphHopper's current Routing API requires ``profile``.  The historical
-    # vehicle/fastest/shortest query was rejected by the provider, so it made a
-    # valid API key appear broken.  The returned path is always road-network
-    # geometry; H3 then evaluates its flood exposure.
-    try:
-        import requests as req
-        response = req.get(
+        result = requests.get(
             settings.GRAPHOPPER_URL,
             params=[
-                ('point', f'{origin_lat},{origin_lon}'),
-                ('point', f'{dest_lat},{dest_lon}'),
-                ('profile', vehicle),
+                ('point', f'{origin[0]},{origin[1]}'),
+                ('point', f'{destination[0]},{destination[1]}'),
+                ('profile', profile),
+                ('algorithm', 'alternative_route'),
+                ('alternative_route.max_paths', 3),
                 ('points_encoded', 'false'),
-                ('instructions', 'true'),
-                ('key', api_key),
+                ('instructions', 'false'),
+                ('key', key),
             ],
-            timeout=15,
+            timeout=(3, 8), allow_redirects=False,
         )
-        if not response.ok:
-            logger.warning('GraphHopper route request failed with HTTP %s: %s', response.status_code, response.text[:500])
-            return Response({
-                'error': 'GraphHopper rejected the routing request',
-                'provider_status': response.status_code,
-            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        data = response.json()
-    except (req.RequestException, ValueError) as exc:
-        logger.warning('GraphHopper route request failed: %s', exc)
-        return Response({
-            'error': 'GraphHopper is temporarily unavailable',
-        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if result.status_code != 200:
+            logger.warning("Road provider returned HTTP %s", result.status_code)
+            return Response({'error': 'Road routing provider unavailable'}, status=503)
+        body = result.json()
+        paths = body.get('paths', []) if isinstance(body, dict) else []
+    except (requests.RequestException, ValueError):
+        logger.warning("Road provider request failed")
+        return Response({'error': 'Road routing provider unavailable'}, status=503)
+    if not isinstance(paths, list):
+        paths = []
 
-    paths = data.get('paths', [])
-    route_candidates = {
-        f'road_network_{index}': path
-        for index, path in enumerate(paths[:3], start=1)
+    labels = {
+        'known_hazard': 'Crosses a mapped elevated-risk zone',
+        'unknown': 'Unknown or incomplete coverage',
+        'no_known_hazard': 'No mapped hazard found; not confirmed safe',
     }
-
-    if not route_candidates:
-        return Response({
-            'error': 'GraphHopper returned no routes',
-            'fallback': 'POST to /api/v1/safe-route/ for prototype routing'
-        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-
-    # Evaluate flood risk for each candidate route using H3
-    from core.h3_risk import get_risk_for_route, get_risk_label
-    
-    evaluated_routes = []
-    for strategy, path in route_candidates.items():
-        geometry = path.get('points', path.get('geometry', []))
-        if isinstance(geometry, dict):
-            geometry = geometry.get('coordinates', [])
-        if not isinstance(geometry, list):
-            geometry = []
-        # H3 works with GraphHopper/GeoJSON's [longitude, latitude] order.
-        risk_data = get_risk_for_route(geometry) if geometry else {'avg_risk': 0.0, 'max_risk': 0.0, 'cell_count': 0}
-        # Public route responses always use Leaflet's [latitude, longitude]
-        # coordinate order. GraphHopper returns GeoJSON as [longitude, latitude].
-        geometry = [
-            [float(point[1]), float(point[0])]
-            for point in geometry
-            if isinstance(point, (list, tuple)) and len(point) >= 2
-        ]
-        
-        evaluated_routes.append({
-            'id': strategy,
-            'profile': strategy,
-            'label': 'Road-network route',
-            'distance_km': round(path.get('distance', 0) / 1000, 1),
-            'duration_min': round(path.get('time', 0) / 60000, 1),
-            'duration_minutes': round(path.get('time', 0) / 60000, 1),
-            'flood_risk': risk_data.get('avg_risk', 0.0),
-            'max_flood_risk': risk_data.get('max_risk', 0.0),
-            'risk_label': get_risk_label(risk_data.get('avg_risk', 0.0)),
-            'geometry': geometry,
-            'geojson_geometry': {
-                'type': 'LineString',
-                'coordinates': geometry,
-            },
-            'instructions': path.get('instructions', []),
-            'engine': 'GraphHopper + H3 Flood Overlay',
+    candidates = []
+    seen = set()
+    for index, path in enumerate(paths[:3], start=1):
+        if not isinstance(path, dict):
+            continue
+        raw = path.get('points', {})
+        coords = raw.get('coordinates') if isinstance(raw, dict) else None
+        if not isinstance(coords, list) or not 2 <= len(coords) <= 25000:
+            continue
+        if any(not isinstance(point, list) or len(point) < 2 or not valid_lonlat(*point[:2]) for point in coords):
+            continue
+        geometry = tuple((float(point[0]), float(point[1])) for point in coords)
+        if geometry in seen or len(set(geometry)) < 2:
+            continue
+        seen.add(geometry)
+        assessment = assess_route(geometry)
+        duration, distance = path.get('time'), path.get('distance')
+        duration = round(duration / 60000, 1) if isinstance(duration, (float, int)) and math.isfinite(duration) and duration >= 0 else None
+        distance = round(distance / 1000, 1) if isinstance(distance, (float, int)) and math.isfinite(distance) and distance >= 0 else None
+        candidates.append({
+            'id': f'road_network_{index}',
+            'profile': 'road_network',
+            'label': f'Road option {index}',
+            'distance_km': distance,
+            'duration_min': duration,
+            'duration_minutes': duration,
+            **assessment,
+            'flood_risk': assessment['max_flood_risk'],
+            'risk_label': labels[assessment['risk_status']],
+            'geometry': [[lat, lon] for lon, lat in geometry],
+            'geojson_geometry': {'type': 'LineString', 'coordinates': [list(p) for p in geometry]},
         })
 
-    # Sort: safest first, then balanced, then fastest
-    evaluated_routes.sort(key=lambda r: (r['flood_risk'], r['distance_km']))
-    
-    # Assign final labels based on road-network route flood exposure.
-    if len(evaluated_routes) >= 1:
-        evaluated_routes[0]['profile'] = 'safest'
-        evaluated_routes[0]['label'] = 'Safest Route'
-    if len(evaluated_routes) >= 2:
-        evaluated_routes[1]['profile'] = 'balanced'
-        evaluated_routes[1]['label'] = 'Balanced Route'
-    if len(evaluated_routes) >= 3:
-        evaluated_routes[2]['profile'] = 'fastest'
-        evaluated_routes[2]['label'] = 'Fastest Route'
-
-    # Generate recommendation
-    safest = evaluated_routes[0] if evaluated_routes else None
-    recommendation = _generate_recommendation(evaluated_routes, safest)
-
+    if not candidates:
+        return Response({'error': 'No usable road route returned'}, status=503)
+    order = {'no_known_hazard': 0, 'unknown': 1, 'known_hazard': 2}
+    candidates.sort(key=lambda route: (order[route['risk_status']], route['distance_km'] if route['distance_km'] is not None else math.inf))
+    if all(route['risk_status'] == 'known_hazard' for route in candidates):
+        message = 'Every returned option crosses mapped elevated risk. No alternative has been confirmed.'
+    elif not any(route['eligible_for_comparison'] for route in candidates):
+        message = 'No option has complete current coverage without a mapped hazard. Check official advice before travelling.'
+    else:
+        message = 'Options without a mapped hazard are listed first. No road is confirmed safe; follow official advice.'
     return Response({
-        'origin': {'lat': origin_lat, 'lon': origin_lon},
-        'destination': {'lat': dest_lat, 'lon': dest_lon},
-        'routes': evaluated_routes[:3],
-        'recommendation': recommendation,
-        'engine': {
-            'algorithm': 'GraphHopper routing + H3 flood risk overlay',
-            'vehicle': vehicle,
-            'updated_at': timezone.now().isoformat(),
-        }
+        'routes': candidates, 'recommendation': message,
+        'engine': {'algorithm': 'Road-network alternatives screened against mapped zones', 'vehicle': profile},
     })
 
 
-def _route_label(strategy):
-    labels = {
-        'fastest': 'Fastest Route',
-        'shortest': 'Shortest Route',
-        'balanced': 'Balanced Route',
-        'safest': 'Safest Route',
-    }
-    return labels.get(strategy, strategy.title())
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def api_kenya_screening(request):
+    from .county_screening import county_screening
+
+    return Response(county_screening())
 
 
-def _generate_recommendation(routes, safest):
-    """Generate human-readable route recommendation."""
-    if not routes:
-        return "No routes available."
-    
-    if len(routes) == 1:
-        route = routes[0]
-        return f"Only route available: {route['label']}. Flood risk: {route['risk_label']} ({route['flood_risk']})."
-    
-    safe_count = sum(1 for r in routes if r['flood_risk'] < 0.4)
-    high_risk_count = sum(1 for r in routes if r['flood_risk'] >= 0.7)
-    
-    if high_risk_count == len(routes):
-        return "WARNING: All available routes have high flood risk. Consider delaying travel."
-    elif safe_count >= 2:
-        return f"Recommended: {safest['label']} with {safest['risk_label']} flood risk ({safest['flood_risk']})."
-    else:
-        return f"Caution: {safest['label']} has {safest['risk_label']} flood risk ({safest['flood_risk']}). Consider alternatives."
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([AnonRateThrottle])
+def api_location_coverage(request):
+    from core.route_assessment import inspect_point, valid_lonlat
+
+    lat, lon = request.data.get('lat'), request.data.get('lon')
+    if not valid_lonlat(lon, lat):
+        return Response({'error': 'Valid latitude and longitude required'}, status=400)
+    response = Response(inspect_point(lon, lat, request.data.get('accuracy_m')))
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @api_view(['POST'])
@@ -1106,7 +881,7 @@ def snap_coordinate_view(request):
         coordinate = _parse_route_coord(request.data.get('coordinate'), 'coordinate')
     except (TypeError, ValueError) as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    return Response(_snap_to_navigable(coordinate))
+    return Response({'coordinate': coordinate, 'status': 'UNVERIFIED', 'note': 'Point was not moved; road matching is only available through the road routing service.'})
 
 def landing_index(request):
     """Public landing page"""
@@ -1241,14 +1016,21 @@ def authority_dashboard(request):
 
 @login_required
 def admin_dashboard(request):
-    """Admin dashboard - superuser only"""
+    """Admin-only delivery status: provider acceptance is not delivery."""
     if not has_admin_role(request.user):
         return redirect('login')
-    
-    context = {
+    activity = AlertLog.objects.select_related('alert_zone')
+    summary = activity.filter(triggered_at__gte=timezone.now() - timedelta(hours=24)).aggregate(
+        queued=Count('pk', filter=Q(delivery_status='pending')),
+        accepted=Count('pk', filter=Q(delivery_status='sent')),
+        delivered=Count('pk', filter=Q(delivery_status='delivered')),
+        failed=Count('pk', filter=Q(delivery_status__in=('failed', 'undelivered'))),
+    )
+    return render(request, 'dashboard/admin_panel.html', {
         'user': request.user,
-    }
-    return render(request, 'dashboard/admin_panel.html', context)
+        'alert_delivery_summary': summary,
+        'recent_alert_activity': activity.order_by('-triggered_at')[:8],
+    })
 
 
 def decision_support(request):
@@ -1768,7 +1550,10 @@ def api_h3_cells(request):
     zoom_level = request.GET.get('zoom_level')
 
     forecast = request.GET.get('forecast', 'false').lower() == 'true'
-    forecast_hours = int(request.GET.get('forecast_hours', 24))
+    try:
+        forecast_hours = int(request.GET.get('forecast_hours', 24))
+    except (TypeError, ValueError):
+        return Response({'error': 'Invalid forecast horizon'}, status=status.HTTP_400_BAD_REQUEST)
     if forecast_hours not in [0, 6, 12, 24, 48]:
         return Response({'error': 'forecast_hours must be 0 (live), 6, 12, 24, or 48'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1810,7 +1595,7 @@ def api_h3_cells(request):
     from django.core.cache import cache
 
     # Check interpolation cache
-    bbox_hash = cache_key('bbox', min_lat, min_lon, max_lat, max_lon, resolution, forecast_hours)
+    bbox_hash = cache_key('bbox-v2', min_lat, min_lon, max_lat, max_lon, resolution, int(forecast), forecast_hours)
     cached_result = cache.get(bbox_hash)
     if cached_result is not None:
         return Response(cached_result)
@@ -1823,7 +1608,7 @@ def api_h3_cells(request):
 
     # Apply interpolation
     cell_scores_map = {c['h3_index']: c['risk_score'] for c in cells}
-    interpolated = interpolate_risk_scores(cell_scores_map)
+    interpolated = {} if forecast else interpolate_risk_scores(cell_scores_map)
 
     # Apply auto split/merge
     cell_dicts = []
@@ -1837,7 +1622,8 @@ def api_h3_cells(request):
             cell_data['risk_level'] = _risk_level_label(cell_data['risk_score'])
         cell_dicts.append(cell_data)
 
-    cell_dicts = auto_split_merge(cell_dicts)
+    if not forecast:
+        cell_dicts = auto_split_merge(cell_dicts)
 
     cell_geojson = []
     for cell in cell_dicts:
@@ -1871,6 +1657,7 @@ def api_h3_cells(request):
         'count': len(cell_geojson),
         'forecast': forecast,
         'forecast_hours': forecast_hours if forecast else None,
+        'coverage_status': 'sampled' if cell_geojson else 'unavailable',
     }
 
     # Cache for 60 seconds (dynamic data) - only cache successful responses with cells
@@ -2337,20 +2124,14 @@ def api_coordinate_risk_analysis(request):
     except Exception:
         weather_data = {}
     
-    # Get safe routes
-    try:
-        routes = _provide_safe_routes(lat_f, lon_f)
-    except Exception:
-        routes = []
-    
     return Response({
         'coordinates': {'lat': lat_f, 'lon': lon_f},
         'h3_cell': h3_data,
         'h3_stats': h3_stats,
         'weather': weather_data,
         'nearest_zones': zones_data,
-        'safe_routes': routes[:3] if routes else [],
-        'emergency_services': _get_emergency_nearby(lat_f, lon_f),
+        'safe_routes': [],
+        'emergency_services': [],
     })
 
 
@@ -2447,13 +2228,8 @@ def api_current_location_analysis(request):
     except Exception:
         risk_data = {'risk_score': 0.0, 'risk_level': 'LOW', 'confidence': 'low'}
     
-    # 6. Safe routes
-    try:
-        routes = _provide_safe_routes(lat_f, lon_f)
-        route_data = routes[:3] if routes else []
-    except Exception:
-        route_data = []
-    
+    route_data = []
+
     # 7. Decision support
     try:
         from core.zoning.search_engine import _generate_decision_support
@@ -2467,12 +2243,8 @@ def api_current_location_analysis(request):
     except Exception:
         decision_support = {}
     
-    # 8. Nearby services
-    try:
-        emergency_services = _get_emergency_nearby(lat_f, lon_f)
-    except Exception:
-        emergency_services = {}
-    
+    emergency_services = []
+
     # 9. AI analysis
     try:
         ai_analysis = _get_ai_analysis_for_location(lat_f, lon_f, location_data, risk_data, weather_data)
@@ -2567,7 +2339,7 @@ def _identify_risk_drivers(weather_data):
 def _get_recommendation(risk_score):
     """Get recommendation based on risk score."""
     if risk_score > 0.85:
-        return "IMMEDIATE ACTION: Evacuate if in affected area. Emergency services deployed."
+        return "IMMEDIATE ACTION: Follow evacuation instructions from local authorities. Never enter floodwater."
     elif risk_score > 0.7:
         return "HIGH RISK: Prepare for evacuation. Monitor conditions closely."
     elif risk_score > 0.4:
@@ -2575,44 +2347,3 @@ def _get_recommendation(risk_score):
     elif risk_score > 0.2:
         return "LOW RISK: Continue routine monitoring."
     return "No immediate action required."
-
-
-def _provide_safe_routes(lat, lon):
-    """Generate safe route alternatives from point."""
-    try:
-        # Create a destination 2km away
-        dest_lat = lat + 0.02
-        dest_lon = lon + 0.02
-        destination = {'lat': dest_lat, 'lon': dest_lon}
-        
-        # Use internal prototype routing
-        origin = {'lat': lat, 'lon': lon, 'lng': lon}
-        snapped_origin = _snap_to_navigable(origin)
-        snapped_dest = _snap_to_navigable(destination)
-        
-        route_options = []
-        for candidate in _candidate_detours(snapped_origin['coordinate'], snapped_dest['coordinate']):
-            profile = candidate['profile'] if candidate['profile'] in {'fastest', 'balanced', 'safest'} else 'balanced'
-            metrics = _score_route(candidate['waypoints'], _route_weights(profile))
-            route_options.append({
-                **metrics,
-                'profile': profile,
-                'label': candidate['profile'].replace('_', ' ').title(),
-            })
-        
-        return sorted(route_options, key=lambda r: (-r['safety_score'], r['safety_cost']))[:3]
-    except Exception:
-        return []
-
-
-def _get_emergency_nearby(lat, lon):
-    """Get nearby safe zones as emergency options."""
-    try:
-        safe_zones = AlertZone.objects.filter(risk_score__lte=0.4)[:5]
-        return [{
-            'name': z.name,
-            'type': 'safe_zone',
-            'distance_km': round(float(z.polygon.distance(Point(lon, lat, srid=4326)) * 111.32), 1),
-        } for z in safe_zones]
-    except Exception:
-        return []

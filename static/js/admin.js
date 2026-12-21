@@ -9,7 +9,8 @@ let heatmapLayer = null;
 let zoneMarkers = [];
 let isSidebarCollapsed = false;
 let userLatLng = null;
-const ADMIN_DEFAULT_LOCATION = { lat: 0, lng: 0 };
+const ADMIN_KENYA_BOUNDS = [[-4.7, 33.9], [5.3, 42.0]];
+const ADMIN_NAIROBI_CENTER = [-1.2864, 36.8172];
 
 async function adminApiData(url, maxAge = 10000) {
     if (window.cachedFetch) return window.cachedFetch(url, maxAge);
@@ -63,60 +64,19 @@ function initSidebarToggle() {
     }
 }
 
-function initLocationServices() {
-    if (typeof FloodLocation === 'undefined') {
-        console.warn('FloodLocation not loaded');
-        return;
-    }
-
-    FloodLocation.on((loc, isReal) => {
-        if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) {
-            console.warn('Invalid location received');
-            return;
-        }
-
-        const userLatLng = [loc.lat, loc.lon];
-
-        if (adminMap) {
-            adminMap.setView(userLatLng, 15);
-
-            L.circleMarker(userLatLng, {
-                radius: 10,
-                fillColor: '#1677C8',
-                color: '#FFF',
-                weight: 3,
-                fillOpacity: 0.9,
-                zIndexOffset: 1000
-            })
-                .bindPopup(`Your Location<br><small>Accuracy: +/-${Math.round(loc.accuracy || 0)}m</small>`)
-                .addTo(adminMap);
-
-            if (loc.accuracy && loc.accuracy < 2000) {
-                L.circle(userLatLng, {
-                    radius: loc.accuracy,
-                    color: '#1677C8',
-                    fillOpacity: 0.05,
-                    weight: 1
-                }).addTo(adminMap);
-            }
-        }
-
-        console.info(`User location: ${loc.lat}, ${loc.lon} (accuracy: ±${Math.round(loc.accuracy || 0)}m, quality: ${FloodLocation.qualityLabel})`);
-    });
-
-    FloodLocation.detect('auto');
-}
-
 // Initialize admin dashboard
 document.addEventListener('DOMContentLoaded', function() {
     initSidebarToggle();
     initAdminTabs();
     initAdminMap();
-    initLocationServices();
     fetchZones();
     fetchDashboardStats();
     fetchDataSources();
-    initAlertsFeed();
+    document.getElementById('fg-view-all-alerts')?.addEventListener('click', () => {
+        const tab = document.getElementById('tab-alerts');
+        tab?.click();
+        tab?.focus();
+    });
 
     // Setup controls
     const showHeatmap = document.getElementById('show-heatmap');
@@ -139,13 +99,16 @@ function initAdminTabs() {
         tab.addEventListener('click', function() {
             const view = this.dataset.view;
             tabs.forEach(t => {
-                t.classList.toggle('active', t.dataset.view === view);
+                const active = t.dataset.view === view;
+                t.classList.toggle('active', active);
+                t.setAttribute('aria-selected', String(active));
             });
             document.querySelectorAll('.admin-tab-content').forEach(content => {
                 content.classList.remove('active');
             });
             const target = document.getElementById(`tab-content-${view}`);
             if (target) target.classList.add('active');
+            if (view === 'overview' && adminMap) adminMap.invalidateSize();
         });
     });
 }
@@ -154,7 +117,11 @@ function initAdminMap() {
     const mapEl = document.getElementById('admin-map');
     if (!mapEl || typeof L === 'undefined') return;
     
-    adminMap = L.map('admin-map').setView([ADMIN_DEFAULT_LOCATION.lat, ADMIN_DEFAULT_LOCATION.lng], 2);
+    adminMap = L.map('admin-map');
+    setAdminMapView('kenya');
+    document.querySelectorAll('[data-admin-map-view]').forEach(button => {
+        button.addEventListener('click', () => setAdminMapView(button.dataset.adminMapView));
+    });
     
     addBasemap(adminMap, 0);
     
@@ -191,9 +158,6 @@ function fetchZones() {
         .then(data => {
             const zones = Array.isArray(data) ? data : (data.results || []);
             renderZones(zones);
-            if (zones.length && adminMap) {
-                fitMapToZones(zones);
-            }
         })
         .catch(err => console.error('Failed to fetch zones:', err));
 }
@@ -270,28 +234,12 @@ function renderZones(zones) {
     }
 }
 
-function fitMapToZones(zones) {
-    const bounds = L.latLngBounds();
-    let hasValid = false;
-    
-    zones.forEach(zone => {
-        if (zone.polygon && zone.polygon.coordinates) {
-            try {
-                const latLngs = [];
-                const coords = zone.polygon.coordinates[0]; // exterior ring
-                coords.forEach(coord => {
-                    latLngs.push([coord[1], coord[0]]);  // [lat, lng]
-                });
-                bounds.extend(L.latLngBounds(latLngs));
-                hasValid = true;
-            } catch(e) {}
-        }
-    });
-    
-    if (hasValid) {
-        adminMap.fitBounds(bounds, { padding: [30, 30] });
+function setAdminMapView(area) {
+    if (!adminMap) return;
+    if (area === 'nairobi') {
+        adminMap.setView(ADMIN_NAIROBI_CENTER, 12);
     } else {
-        adminMap.setView([ADMIN_DEFAULT_LOCATION.lat, ADMIN_DEFAULT_LOCATION.lng], 2);
+        adminMap.fitBounds(ADMIN_KENYA_BOUNDS, { padding: [16, 16] });
     }
 }
 
@@ -368,12 +316,10 @@ function fetchDashboardStats() {
             const highRiskZones = document.getElementById('high-risk-zones');
             const criticalZones = document.getElementById('critical-zones');
             const pendingReports = document.getElementById('pending-reports');
-            const alerts24h = document.getElementById('alerts-24h');
             if (totalZones) totalZones.textContent = stats.total_zones || 0;
             if (highRiskZones) highRiskZones.textContent = stats.high_risk_zones || 0;
             if (criticalZones) criticalZones.textContent = stats.critical_zones || 0;
             if (pendingReports) pendingReports.textContent = stats.reports_this_week || 0;
-            if (alerts24h) alerts24h.textContent = stats.alerts_today || 0;
         })
         .catch(err => console.error('Failed to fetch stats:', err));
 }
@@ -389,7 +335,7 @@ function fetchDataSources() {
             if (summary) summary.textContent = 'Authentication required for source status';
             if (activeEl) activeEl.textContent = '--/6';
             if (confidenceEl) {
-                confidenceEl.textContent = 'Confidence: N/A';
+                confidenceEl.textContent = 'Configuration unavailable';
                 confidenceEl.className = 'status-badge pending';
             }
         });
@@ -415,10 +361,10 @@ function renderDataSources(data) {
     if (activeEl) activeEl.textContent = `${active}/${total}`;
     if (summaryEl) summaryEl.textContent = `${active} of ${total} providers configured`;
     if (confidenceEl) {
-        confidenceEl.textContent = `Confidence: ${data.data_confidence || 'low'}`;
-        confidenceEl.className = `status-badge ${active >= 3 ? 'verified' : active >= 1 ? 'pending' : 'rejected'}`;
+        confidenceEl.textContent = 'Setup status only';
+        confidenceEl.className = 'status-badge pending';
     }
-    if (openMeteoEl) openMeteoEl.textContent = sources.find(source => source.name === 'open_meteo')?.configured ? 'OK' : 'Missing';
+    if (openMeteoEl) openMeteoEl.textContent = sources.find(source => source.name === 'open_meteo')?.configured ? 'Configured' : 'Not configured';
     if (weatherEl) weatherEl.textContent = `${weatherActive}/3`;
     if (satelliteEl) satelliteEl.textContent = `${satelliteActive}/2`;
     if (listEl) {
@@ -427,36 +373,6 @@ function renderDataSources(data) {
             return `<span class="status-badge ${source.configured ? 'verified' : 'pending'}">${escapeHTML(source.name)}: ${label}</span>`;
         }).join(' ');
     }
-}
-
-function fetchAlertsFeed() {
-    cachedFetch('/api/v1/alerts/?limit=10')
-        .then(data => {
-            const alerts = Array.isArray(data) ? data : (data.results || []);
-            renderAlertsFeed(alerts);
-        })
-        .catch(err => console.error('Failed to fetch alerts:', err));
-}
-
-function renderAlertsFeed(alerts) {
-    const container = document.getElementById('alerts-feed');
-    if (!alerts.length) {
-        container.innerHTML = '<p style="color: #666;">No recent alerts</p>';
-        return;
-    }
-    
-    container.innerHTML = alerts.map(alert => `
-        <div class="alert-item ${alert.delivery_status}">
-            <strong>${escapeHTML(alert.zone_name)}</strong><br>
-            <small>${new Date(alert.triggered_at).toLocaleTimeString()}</small><br>
-            <span>${escapeHTML(alert.message.substring(0, 100))}...</span>
-        </div>
-    `).join('');
-}
-
-function initAlertsFeed() {
-    fetchAlertsFeed();
-    setInterval(fetchAlertsFeed, 15000);
 }
 
 // Override modal
@@ -543,7 +459,6 @@ document.getElementById('dispatch-form').addEventListener('submit', function(e) 
             // Refresh zones and alerts after a successful dispatch
             if (data.status === 'dispatched') {
                 fetchZones();
-                fetchAlertsFeed();
                 showToast('Alert dispatched successfully', 'success');
             }
         } else {

@@ -33,54 +33,56 @@ def _number(value, maximum=None):
     return float(value)
 
 
-def daily_discharge(lat, lon, *, days=7):
-    payload = _fetch(FLOOD_URL, latitude=lat, longitude=lon, daily="river_discharge", forecast_days=days)
+def _utc_hour(timestamp):
+    hour = datetime.fromisoformat(timestamp)
+    return hour.replace(tzinfo=UTC) if hour.tzinfo is None else hour.astimezone(UTC)
+
+
+def _indexed_series(payload, section, variable, parse_time, maximum=None):
     try:
-        series = payload["daily"]
-        dates, rates = series["time"], series["river_discharge"]
-        if not isinstance(dates, list) or not isinstance(rates, list) or not dates or len(dates) != len(rates):
+        series = payload[section]
+        times, values = series['time'], series[variable]
+        if not isinstance(times, list) or not isinstance(values, list) or not times or len(times) != len(values):
             raise ValueError("Mismatched forecast series")
         indexed = {}
-        for timestamp, rate in zip(dates, rates):
-            day = date.fromisoformat(timestamp)
-            if day in indexed:
-                raise ValueError("Duplicate forecast date")
-            indexed[day] = None if rate is None else _number(rate)
+        for timestamp, value in zip(times, values):
+            key = parse_time(timestamp)
+            if key in indexed:
+                raise ValueError("Duplicate forecast timestamp")
+            indexed[key] = None if value is None else _number(value, maximum)
         return indexed
     except (KeyError, ValueError, TypeError) as exc:
-        raise ForecastUnavailable("Invalid daily river forecast") from exc
+        raise ForecastUnavailable(f"Invalid forecast series: {variable}") from exc
+
+
+def daily_discharge(lat, lon, *, days=7):
+    payload = _fetch(FLOOD_URL, latitude=lat, longitude=lon, daily="river_discharge", forecast_days=days, timezone="GMT")
+    return _indexed_series(payload, "daily", "river_discharge", date.fromisoformat)
+
+
+def hourly_weather(lat, lon, *, days=3, variables=("precipitation", "rain")):
+    payload = _fetch(WEATHER_URL, latitude=lat, longitude=lon, hourly=",".join(variables), forecast_days=days, timezone="GMT")
+    return {
+        var: _indexed_series(payload, "hourly", var, _utc_hour, 1 if var.startswith("soil_moisture_") else None)
+        for var in variables
+    }
+
+
+def next_forecast_hour(now):
+    return now.astimezone(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 
 
 def cell_inputs(lat, lon, *, now=None):
-    now = now or datetime.now(UTC)
-    now = now.astimezone(UTC)
-    first = now.replace(minute=0, second=0, microsecond=0)
-    if first < now:
-        first += timedelta(hours=1)
-    weather = _fetch(
-        WEATHER_URL, latitude=lat, longitude=lon,
-        hourly="precipitation,rain,soil_moisture_0_to_7cm",
-        timezone="GMT", forecast_days=4,
-    )
+    first = next_forecast_hour(now or datetime.now(UTC))
+    variables = ("precipitation", "rain", "soil_moisture_0_to_7cm")
+    weather = hourly_weather(lat, lon, days=4, variables=variables)
     daily = daily_discharge(lat, lon, days=4)
     try:
-        series = weather["hourly"]
-        keys = ("time", "precipitation", "rain", "soil_moisture_0_to_7cm")
-        vectors = [series[k] for k in keys]
-        if not all(isinstance(v, list) and len(v) == len(vectors[0]) for v in vectors):
-            raise ValueError("Mismatched forecast series")
-        indexed = {}
-        for timestamp, precip, rain, soil in zip(*vectors):
-            hour = datetime.fromisoformat(timestamp)
-            hour = hour.replace(tzinfo=UTC) if hour.tzinfo is None else hour.astimezone(UTC)
-            if hour in indexed:
-                raise ValueError("Duplicate forecast timestamp")
-            indexed[hour] = (precip, rain, soil)
         reference = _number(daily[first.date()])
         output = []
         for offset in range(48):
             hour = first + timedelta(hours=offset)
-            precip, rain, soil = indexed[hour]
+            precip, rain, soil = (weather[var][hour] for var in variables)
             output.append({
                 "time_utc": hour.isoformat(),
                 "precipitation_mm": _number(precip),

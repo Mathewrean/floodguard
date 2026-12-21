@@ -172,6 +172,10 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 1800,  # every 30 minutes
     },
 }
+if project_config('FLOODGUARD_COUNTY_SCREENING_ENABLED', default=False, cast=bool):
+    CELERY_BEAT_SCHEDULE['refresh-kenya-weather-screening'] = {
+        'task': 'core.tasks.refresh_kenya_weather_screening', 'schedule': 3600,
+    }
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_BEAT_MAX_LOOP_INTERVAL = 300
 # Concurrency will be set via --concurrency flag in Railway

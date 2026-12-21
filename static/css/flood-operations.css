@@ -1,0 +1,120 @@
+/* Operational summaries and map controls share the theme's existing tokens. */
+.gis-dashboard .gis-panel-search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .5rem;
+}
+.gis-panel-search #gis-search-input, .gis-panel-search .gis-location-quality {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+.gis-panel-search .gis-location-quality:empty { display: none; }
+.gis-panel-search #gis-search-input { background: var(--surface-soft); color: var(--text); }
+.gis-panel-search .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.gis-dashboard .gis-panel-header { padding: .75rem 1rem; }
+.gis-dashboard .gis-panel-content { min-height: 0; }
+.gis-dashboard .gis-left-panel { width: min(320px, 100%); }
+.gis-dashboard .gis-route-section { padding: .75rem 1rem; max-height: 42%; overflow: auto; }
+.gis-dashboard .gis-legend { left: auto; right: 1rem; max-width: min(18rem, 86%); }
+.gis-dashboard .gis-legend h4, .gis-dashboard .gis-legend > div { color: var(--text); }
+.fg-quick-views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-block: .5rem;
+}
+.fg-quick-views .btn { min-height: 2.5rem; }
+.fg-coverage-note {
+    margin-block: .625rem;
+    color: var(--text-muted);
+    max-width: 70ch;
+    font-size: .875rem;
+    line-height: 1.5;
+}
+.fg-window {
+    color: var(--text-muted);
+    font-size: .875rem;
+}
+.fg-delivery .section-header { align-items: baseline; flex-wrap: wrap; gap: .5rem; }
+.fg-delivery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: .75rem;
+    margin: 1rem 0 .5rem;
+}
+.fg-delivery-grid > div {
+    padding: .9rem 1rem;
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+    border-radius: .625rem;
+}
+.fg-delivery-grid dt { font-weight: 650; font-size: .875rem; }
+.fg-delivery-grid dd { margin: .3rem 0; font-size: 1.5rem; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fg-delivery-grid small { color: var(--text-muted); font-size: .8rem; }
+.admin-dashboard .fg-admin-map { height: clamp(16rem, 54vh, 30rem); }
+.fg-alert-table caption { text-align: left; padding: .5rem 0; color: var(--text-muted); font-size: .875rem; }
+.fg-delivery-badge { display: inline-block; padding: .125rem .5rem; border: 1px solid var(--border); border-radius: .45rem; white-space: nowrap; font-weight: 650; }
+.fg-delivery-badge[data-state="failed"], .fg-delivery-badge[data-state="undelivered"] { border-color: var(--danger); }
+.gis-dashboard button:focus-visible, .admin-dashboard button:focus-visible, .gis-dashboard input:focus-visible, .gis-dashboard select:focus-visible {
+    outline: 2px solid var(--primary-light);
+    outline-offset: 2px;
+}
+@media (max-width: 768px) {
+    .gis-dashboard .gis-legend { bottom: 2.25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .gis-dashboard .gis-left-panel { transition: none; }
+    .gis-dashboard .pulse-marker { animation: none; }
+}
+
+.fg-route-form { display: grid; gap: .5rem; }
+.fg-route-form label { font-weight: 650; }
+.fg-route-form input {
+    width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px;
+    padding: .5rem .65rem; border: 1px solid var(--border); border-radius: .5rem;
+    background: var(--surface-soft); color: var(--text); font-size: 1rem;
+}
+.fg-route-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.fg-route-actions button, .fg-route-form button, .fg-map-pick-overlay button { min-height: 44px; }
+.fg-route-actions button[aria-pressed="true"] { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+.gis-dashboard .gis-route-section .gis-route-content { min-height: 0; margin-top: .5rem; }
+.gis-dashboard .gis-route-section .gis-route-content:empty { display: none; }
+.fg-map-pick-overlay {
+    position: absolute; z-index: var(--overlay-z-index, 1100);
+    top: .75rem; right: .75rem; width: min(20rem, calc(100% - 5rem));
+    border-radius: .75rem; padding: .6rem .75rem; background: var(--surface);
+    color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-md);
+}
+.fg-map-pick-overlay[hidden] { display: none; }
+.fg-map-pick-overlay p { margin: 0 0 .35rem; font-size: .875rem; font-weight: 650; }
+.fg-route-planner .safe-route-panel { min-width: 0; }
+.fg-route-planner .safe-route-header h1 { color: var(--text); font-size: clamp(1.4rem, 3vw, 1.875rem); }
+.fg-route-planner .safe-route-header p { margin: 0; }
+.fg-route-planner .safe-route-map-tools {
+    min-width: 0; max-width: min(24rem, calc(100% - 4.5rem)); font-size: .875rem;
+}
+.fg-route-planner .safe-route-map-tools p { margin: 0 0 .35rem; }
+.fg-route-choices { display: grid; gap: .35rem; }
+.fg-route-choices:empty { display: none; }
+.fg-route-choices button { white-space: normal; overflow-wrap: anywhere; text-align: left; min-height: 44px; }
+.fg-route-planner .route-marker { color: white; font-size: .75rem; font-weight: 750; display: grid; place-items: center; border-radius: 50%; border: 2px solid white; }
+.fg-route-planner .route-marker.origin { background: #134f91; }
+.fg-route-planner .route-marker.destination { background: #703b17; }
+.fg-route-planner .route-result-card p { margin: .3rem 0 0; }
+.fg-route-planner [hidden] { display: none; }
+@media (max-width: 768px) {
+    .fg-route-planner .safe-route-panel { order: 0; padding: 1rem; overflow: visible; }
+    .fg-route-planner .safe-route-map-shell { order: 1; min-height: 58dvh; scroll-margin: 4.5rem 0 0; }
+    .fg-route-planner .safe-route-map { min-height: 58dvh; }
+    .fg-route-planner .route-picker-card { padding: .75rem; }
+    .gis-dashboard .gis-left-panel.collapsed { visibility: hidden; }
+}

@@ -169,115 +169,62 @@ def _get_h3_cell_data(h3_index, resolution):
 
 
 def get_h3_cells_for_bbox(min_lat, min_lon, max_lat, max_lon, resolution=None, forecast=False, forecast_hours=24):
-    """
-    Get all H3 cells within a bounding box for map visualization.
-    Returns list of H3 indices and their risk scores.
-    Enforces a maximum of 200 cells per request.
-    Guarantees at least one SAFE cell in every response.
-    """
-    # Clip bbox to GEO_BOUNDS if configured
+    """Return bounded map cells; unobserved areas never get a low-risk cell."""
+    import math
+    import h3
+    from core.cache_keys import cache_key
+
     bounds = getattr(settings, 'DEFAULT_GEO_BOUNDS', None)
     if bounds and len(bounds) == 4:
         b_min_lon, b_min_lat, b_max_lon, b_max_lat = bounds
-        min_lat = max(min_lat, b_min_lat)
-        min_lon = max(min_lon, b_min_lon)
-        max_lat = min(max_lat, b_max_lat)
-        max_lon = min(max_lon, b_max_lon)
+        min_lat, max_lat = max(min_lat, b_min_lat), min(max_lat, b_max_lat)
+        min_lon, max_lon = max(min_lon, b_min_lon), min(max_lon, b_max_lon)
         if min_lat >= max_lat or min_lon >= max_lon:
             return []
 
-    try:
-        import h3
-    except ImportError:
-        return []
-
     if resolution is None:
-        # Determine resolution based on bbox size
-        lat_span = max_lat - min_lat
-        lon_span = max_lon - min_lon
-        if lat_span > 10 or lon_span > 10:
-            resolution = 4
-        elif lat_span > 5 or lon_span > 5:
-            resolution = 5
-        elif lat_span > 1 or lon_span > 1:
-            resolution = 6
-        else:
-            resolution = 7
-
-    try:
-        geojson = {
-            'type': 'Polygon',
-            'coordinates': [[
-                [min_lon, min_lat],
-                [max_lon, min_lat],
-                [max_lon, max_lat],
-                [min_lon, max_lat],
-                [min_lon, min_lat],
-            ]]
-        }
-        shape = h3.geo_to_h3shape(geojson)
-        cells = h3.h3shape_to_cells(shape, resolution)
-        
-        # Enforce max 200 cells
-        if len(cells) > 200:
-            return {'error': 'Bounding box is too large; zoom in and retry'}
-    except Exception as e:
-        logger.warning(f"H3 bbox query failed: {e}")
+        span = max(max_lat - min_lat, max_lon - min_lon)
+        resolution = 4 if span > 10 else 5 if span > 5 else 6 if span > 1 else 7
+    # Reject before asking H3 to allocate a large polyfill. Coarse zoom retains zone polygons on the map.
+    area_km2 = 6371.0 ** 2 * math.radians(max_lon - min_lon) * (
+        math.sin(math.radians(max_lat)) - math.sin(math.radians(min_lat))
+    )
+    if area_km2 / h3.average_hexagon_area(resolution, unit='km^2') > 240:
+        return []
+    shape = h3.LatLngPoly([
+        (min_lat, min_lon), (min_lat, max_lon),
+        (max_lat, max_lon), (max_lat, min_lon),
+    ])
+    cells = h3.h3shape_to_cells(shape, resolution)
+    if len(cells) > 200:
         return []
 
-    cell_data = []
-    for cell in cells:
-        risk = get_risk_for_h3_cell(cell)
-        centroid_lat, centroid_lon = _cell_centroid(cell)
-        risk_level = _get_risk_level_label(risk)
-        
-        # Skip zero-risk cells unless we need to guarantee a SAFE cell
-        if risk > 0:
-            entry = {
-                'h3_index': cell,
-                'risk_score': round(risk, 3),
-                'risk_level': risk_level,
-                'centroid_lat': centroid_lat,
-                'centroid_lon': centroid_lon,
-            }
-            if forecast:
-                entry['forecast_horizon_hours'] = forecast_hours
-            cell_data.append(entry)
-
-    # Ensure at least one SAFE cell
-    if not cell_data:
-        # All cells had zero risk - find the lowest-scoring cell and force it to SAFE
-        try:
-            geojson = {
-                'type': 'Polygon',
-                'coordinates': [[
-                    [min_lon, min_lat],
-                    [max_lon, min_lat],
-                    [max_lon, max_lat],
-                    [min_lon, max_lat],
-                    [min_lon, min_lat],
-                ]]
-            }
-            shape = h3.geo_to_h3shape(geojson)
-            cells = h3.h3shape_to_cells(shape, resolution)
-            
-            for cell in cells:
-                centroid_lat, centroid_lon = _cell_centroid(cell)
-                entry = {
-                    'h3_index': cell,
-                    'risk_score': 0.0,
-                    'risk_level': 'SAFE',
-                    'centroid_lat': centroid_lat,
-                    'centroid_lon': centroid_lon,
-                }
-                if forecast:
-                    entry['forecast_horizon_hours'] = forecast_hours
-                cell_data.append(entry)
-                break  # Only add one SAFE cell
-        except Exception:
-            pass
-
-    return cell_data
+    result = []
+    for index in cells:
+        if forecast and forecast_hours > 0:
+            payload = cache.get(cache_key('timeline-v2', index))
+            if not payload or payload.get('forecast_status') != 'experimental':
+                continue
+            timeline = payload.get('timeline', [])
+            if len(timeline) < forecast_hours:
+                continue
+            score = normalize_risk_score(timeline[forecast_hours - 1]['predicted_score'])
+        else:
+            score = get_risk_for_h3_cell(index)
+            if not score:
+                continue
+        lat, lon = _cell_centroid(index)
+        row = {
+            'h3_index': index,
+            'risk_score': round(score, 3),
+            'risk_level': _get_risk_level_label(score),
+            'centroid_lat': lat,
+            'centroid_lon': lon,
+        }
+        if forecast and forecast_hours > 0:
+            row['forecast_horizon_hours'] = forecast_hours
+        result.append(row)
+    return result
 
 
 def _calculate_h3_risk(h3_index):

@@ -4,6 +4,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+<link rel="stylesheet" href="{% static 'css/flood-operations.css' %}?v={{ STATIC_VERSION }}" />
 <style>
 .gis-dashboard { position: relative; height: 100vh; width: 100%; overflow: hidden; }
 .gis-map { position: absolute; inset: 0; z-index: var(--map-z-index); }
@@ -87,28 +88,37 @@
 {% endblock %}
 
 {% block content %}
-<section class="gis-dashboard">
-  <div id="gis-map" class="gis-map"></div>
+<section class="gis-dashboard" aria-label="Flood risk explorer">
+  <div id="gis-map" class="gis-map" aria-label="Interactive flood risk map"></div>
 
   <div class="gis-panel-toggle" id="gis-panel-toggle">
-    <button class="btn btn-secondary" aria-label="Open Flood Intelligence panel" aria-controls="gis-panel" aria-expanded="false"><span aria-hidden="true">☰</span><span class="visually-hidden">Open panel</span></button>
+    <button class="btn btn-secondary" aria-label="Open flood risk tools" aria-controls="gis-panel" aria-expanded="false"><span aria-hidden="true">☰</span><span class="visually-hidden">Open panel</span></button>
   </div>
 
   <div id="gis-panel" class="gis-left-panel">
     <header class="gis-panel-header">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-        <h2 style="margin: 0;">Flood Intelligence</h2>
-        <button id="gis-panel-close" class="gis-panel-close btn btn-sm btn-secondary" aria-label="Collapse panel" style="display: none;">&times;</button>
+        <h2 style="margin: 0;">Flood risk explorer</h2>
+        <button type="button" id="gis-panel-close" class="gis-panel-close btn btn-sm btn-secondary" aria-label="Collapse panel" style="display: none;">&times;</button>
       </div>
       <div class="gis-panel-search">
-        <input id="gis-search-input" placeholder="Search city, place, or coordinates (lat,lon)..." />
+        <label class="sr-only" for="gis-search-input">Search for a place or coordinates</label>
+        <input id="gis-search-input" aria-label="Search for a place or coordinates" placeholder="Place or coordinates (lat, lon)" />
         <button id="gis-search-btn" class="btn btn-primary">Search</button>
         <button id="gis-location-btn" class="btn btn-secondary">My Location</button>
-        <div id="gis-location-quality" class="gis-location-quality" style="font-size:12px;color:var(--text-muted);padding:6px 8px;"></div>
+        <div id="gis-location-quality" class="gis-location-quality" role="status"></div>
       </div>
     </header>
 
     <div class="gis-panel-content">
+      <div class="gis-layer-section">
+        <h3>Map shortcuts</h3>
+        <div class="fg-quick-views" role="group" aria-label="Go to an area">
+          <button type="button" class="btn btn-secondary" data-gis-view="kenya">Kenya</button>
+          <button type="button" class="btn btn-secondary" data-gis-view="nairobi">Nairobi</button>
+        </div>
+        <p class="fg-coverage-note"><strong>Coverage varies.</strong> A blank area means no risk estimate is shown, not that it is safe. Forecasts and interpolated cells are estimates, not confirmed flood reports. Follow official emergency instructions.</p>
+      </div>
       <div class="gis-layer-section">
         <h3>Layers</h3>
         <label class="layer-item"><input type="checkbox" id="layer-flood" checked> Flood Risk</label>
@@ -124,7 +134,7 @@
           <span>Show Forecast</span>
         </label>
         <div id="gis-forecast-slider-container" style="display:none;margin-bottom:8px">
-          <label style="font-size:12px;color:#666">Forecast horizon:</label>
+          <label for="gis-forecast-hours">Forecast horizon</label>
           <select id="gis-forecast-hours" style="width:100%;padding:4px;font-size:13px">
             <option value="6">+6h</option>
             <option value="12" selected>+12h</option>
@@ -133,7 +143,7 @@
           </select>
         </div>
         <label class="layer-item" style="margin-bottom:8px">
-          <input type="checkbox" id="gis-interpolation-toggle" style="margin-right:8px" checked>
+          <input type="checkbox" id="gis-interpolation-toggle" style="margin-right:8px">
           <span>Show interpolation</span>
         </label>
       </div>
@@ -145,22 +155,47 @@
           <div class="gis-info-row"><span>Flood Risk</span><span id="info-risk">--</span></div>
           <div class="gis-info-row"><span>Risk Level</span><span id="info-severity">--</span></div>
           <div class="gis-info-row"><span>Updated</span><span id="info-updated">--</span></div>
-          <button id="gis-route-btn" class="btn btn-primary btn-block">Find Safe Route</button>
+          <button id="gis-route-btn" class="btn btn-primary btn-block">Explore Route Options</button>
         </div>
       </div>
     </div>
 
-    <div class="gis-route-section" id="gis-route-section">
-      <h3>Safe Routes</h3>
-      <div class="gis-route-controls">
-        <button id="gis-safe-route-btn" class="btn btn-success">Find Safe Route</button>
-      </div>
-      <div id="gis-route-content" class="gis-route-content"></div>
-    </div>
+    <details class="gis-info-section" id="gis-county-screening">
+      <summary>Kenya rainfall screening</summary>
+      <p class="fg-coverage-note">One weather point per county. Not a flood forecast or road safety check.</p>
+      <label for="gis-county-select">County</label>
+      <select id="gis-county-select" disabled><option value="">Choose a county</option></select>
+      <p id="gis-county-result" role="status">Open to load the county readings.</p>
+    </details>
+    <section class="gis-route-section" id="gis-route-section" aria-labelledby="gis-route-title">
+      <h3 id="gis-route-title">Route options</h3>
+      <p class="fg-coverage-note" id="gis-route-help">Pick both points or enter latitude, longitude. Route options are not verified safe. Never enter floodwater.</p>
+      <form id="gis-route-form" class="fg-route-form" aria-describedby="gis-route-help">
+        {% csrf_token %}
+        <label for="origin-input">Starting point</label>
+        <input id="origin-input" name="origin" type="text" placeholder="-1.2864, 36.8172" maxlength="80" autocomplete="off" spellcheck="false">
+        <div class="fg-route-actions">
+          <button type="button" class="btn btn-secondary" data-gis-route-pick="source" aria-pressed="false">Pick start on map</button>
+          <button type="button" class="btn btn-secondary" id="gis-route-use-location">Use my location</button>
+        </div>
+        <label for="destination-input">Destination</label>
+        <input id="destination-input" name="destination" type="text" placeholder="-1.3000, 36.8200" maxlength="80" autocomplete="off" spellcheck="false">
+        <div class="fg-route-actions">
+          <button type="button" class="btn btn-secondary" data-gis-route-pick="destination" aria-pressed="false">Pick destination on map</button>
+        </div>
+        <button id="gis-route-submit" class="btn btn-primary" type="submit">Open route planner</button>
+      </form>
+      <div id="gis-route-content" class="gis-route-content" role="status"></div>
+    </section>
+  </div>
+
+  <div id="gis-route-pick-overlay" class="fg-map-pick-overlay" hidden>
+    <p id="gis-route-pick-status" role="status">Choose a point on the map.</p>
+    <button type="button" class="btn btn-secondary" data-gis-route-pick="cancel">Cancel pin selection</button>
   </div>
 
   <div class="gis-legend gis-risk-legend">
-    <h4>Flood Risk Legend</h4>
+    <h4>Estimated flood risk</h4>
     <button id="gis-legend-toggle" class="gis-legend-toggle" type="button" aria-expanded="true" aria-label="Minimize flood risk legend">
       <span class="gis-legend-toggle-label">Hide legend</span><span class="gis-legend-chevron" aria-hidden="true">⌃</span>
     </button>
@@ -171,13 +206,11 @@
       <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#D97706;opacity:0.35"></span><strong>MODERATE</strong> (≥0.40)</div>
       <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#16A34A;opacity:0.25"></span><strong>LOW</strong> (≥0.20)</div>
       <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#059669;opacity:0.65;background-image:repeating-linear-gradient(45deg,#059669,#059669 2px,#000 2px,#000 4px)"></span><strong>Interpolated estimate</strong> (lower opacity)</div>
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#D97706;opacity:0.55"></span><strong>Simulated spread</strong> (lighter tint)</div>
     </div>
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11px;color:#666">
-        <div>Live cells: 75% opacity</div>
-        <div>Forecast cells: 40% opacity, dashed border</div>
+        <div>Current estimate: solid outline</div>
+        <div>Forecast estimate: dashed outline</div>
         <div>Interpolated cells: 65% opacity</div>
-        <div>Propagated cells: 55% opacity, lighter tint</div>
       </div>
   </div>
 </section>

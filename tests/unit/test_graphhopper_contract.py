@@ -5,7 +5,7 @@ from django.test import override_settings
 @pytest.mark.django_db
 @override_settings(GRAPHOPPER_API_KEY='test-key')
 def test_safe_route_uses_current_graphhopper_profile_contract(client, mocker):
-    upstream = mocker.MagicMock(ok=True)
+    upstream = mocker.MagicMock(status_code=200)
     upstream.json.return_value = {
         'paths': [{
             'distance': 1200,
@@ -24,7 +24,8 @@ def test_safe_route_uses_current_graphhopper_profile_contract(client, mocker):
     })
 
     assert response.status_code == 200
-    assert response.data['routes'][0]['engine'] == 'GraphHopper + H3 Flood Overlay'
+    assert response.data['routes'][0]['risk_status'] == 'unknown'
     params = get.call_args.kwargs['params']
     assert ('profile', 'car') in params
-    assert not any(name in {'vehicle', 'algorithm'} for name, _ in params)
+    assert ('algorithm', 'alternative_route') in params
+    assert not any(name == 'vehicle' for name, _ in params)

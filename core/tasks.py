@@ -70,7 +70,18 @@ def fetch_flood_api(zone_id):
         score = calculate_risk_score(zone.id)
         # Modeled discharge is not a measured water level. Store the zone index only.
         zone.risk_score = score
-        zone.save(update_fields=['risk_score', 'updated_at'])
+        weather = features.get('sources', {}).get('open_meteo', {})
+        if weather.get('available') and weather.get('forecast_fetched_at_utc'):
+            zone.metadata = {
+                **(zone.metadata or {}),
+                'route_risk_observed_at': weather['forecast_fetched_at_utc'],
+            }
+            zone.save(update_fields=['risk_score', 'metadata', 'updated_at'])
+        else:
+            # A score recomputed without route-quality input must not inherit freshness.
+            zone.metadata = dict(zone.metadata) if isinstance(zone.metadata, dict) else {}
+            zone.metadata.pop('route_risk_observed_at', None)
+            zone.save(update_fields=['risk_score', 'metadata', 'updated_at'])
 
         channel_layer = get_channel_layer()
         async_to_sync(channel_layer.group_send)(
@@ -749,3 +760,10 @@ def update_forecast_cache():
         }, 300)
         cached_count += 1
     return {'cells_cached': cached_count, 'entries_cached': cached_count}
+
+
+@shared_task
+def refresh_kenya_weather_screening():
+    from .county_screening import county_screening
+
+    return county_screening(refresh=True)["status"]

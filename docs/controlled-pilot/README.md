@@ -9,6 +9,14 @@ Run a disposable PostGIS database and Redis on loopback. Configure the existing 
 - `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest --noconftest -o addopts='' -q tests/unit/test_email_transport.py`
 - `python manage.py test tests.integration.test_native_warning_flow --noinput`
 
+## Kenya screen and roads
+
+The Kenya view shows one weather forecast point per county, with a retrieval timestamp and a fresh, stale or unknown label. This is a forecast screen, not 47 countywide flood monitoring networks. The map does not invent data for uncovered areas. County refresh is off by default; after verifying provider terms and quota, set `FLOODGUARD_COUNTY_SCREENING_ENABLED=True` in the isolated worker/beat environment and use shared Redis. Run a one-shot cache refresh with `python manage.py shell -c "from core.county_screening import county_screening; print(county_screening(refresh=True)['status'])"` if needed. See [drainage pilot](drainage-pilot.md) for ground verification.
+
+Set `GRAPHOPPER_API_KEY` via untracked environment settings for road routing. A missing key or provider error yields unavailable, not a straight line. Set two explicit pins and compare road options against current mapped zones. Turn off mobile data or deny GPS in a drill to verify graceful failure. Review the uncertainty radius on a phone, confirm known road closures independently, and do not treat any route as a safety assurance.
+
+For development, collect static files before running native integration checks with production-style static settings. All sample zones and provider doubles are confined to tests, not production seed data.
+
 ## Pilot transports
 Keep `FLOODGUARD_EXTERNAL_ALERTS_ENABLED=False` and `FLOODGUARD_AUTOMATIC_ALERTS_ENABLED=False` for routine development. The alert endpoint defaults to preview, limits candidates to active opted-in profiles with recent coordinates inside the zone, and does not create a provider delivery receipt. With explicit operator approval, use one verified test inbox on an isolated instance.
 

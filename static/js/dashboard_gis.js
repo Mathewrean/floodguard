@@ -49,6 +49,10 @@ let h3Layer = null;
 let h3GridLayer = null;
 let userMarker = null;
 let selectedCell = null;
+let accuracyCircle = null;
+let routePick = null;
+let locationRequest = 0;
+const routePins = {};
 let routeState = { origin: null, destination: null, profile: 'balanced' };
 let layerVisibility = {
     flood: true,
@@ -62,11 +66,13 @@ async function initGisDashboard() {
     if (!mapEl || typeof L === 'undefined') return;
 
     gisMap = L.map('gis-map', {
-        center: [0, 0],
-        zoom: 2,
+        center: [0.2, 37.8],
+        zoom: 6,
         minZoom: 2,
         maxZoom: 19,
     });
+
+    setGisViewport(new URLSearchParams(window.location.search).get('view') || 'kenya');
 
     // Add English-labeled base layer (Esri World Street Map shows English labels globally)
     const streetLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
@@ -124,7 +130,7 @@ function renderRiskLegend() {
         HIGH: '≥ 0.70',
         MODERATE: '≥ 0.40',
         LOW: '≥ 0.20',
-        SAFE: '< 0.20',
+        SAFE: '< 0.20 (low index, not a safety guarantee)',
         EXTREME: '≥ 0.95',
     };
     
@@ -133,7 +139,7 @@ function renderRiskLegend() {
         return `
             <div class="legend-item" style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
                 <span style="display:inline-block;width:16px;height:16px;border-radius:3px;background:${band.color};opacity:${band.opacity};border:1px solid ${band.color}"></span>
-                <span style="font-size:12px;font-weight:600">${level}</span>
+                <span style="font-size:12px;font-weight:600">${level === 'SAFE' ? 'Very low index' : level}</span>
                 <span style="font-size:11px;color:#666">${ranges[level]}</span>
             </div>
         `;
@@ -215,7 +221,7 @@ async function loadH3Cells() {
             });
 
             let popupContent = `<strong>H3 risk cell</strong><br>`;
-            popupContent += `Risk: ${(score * 100).toFixed(0)}%<br>`;
+            popupContent += `Risk index: ${(score * 100).toFixed(0)}/100<br>`;
             popupContent += `Risk Level: ${props.risk_level}<br>`;
             popupContent += `Resolution: ${props.resolution} — ${_getResolutionLabel(props.resolution)}<br>`;
             if (isInterpolated) {
@@ -223,11 +229,7 @@ async function loadH3Cells() {
             }
             if (isForecastCell) {
                 popupContent += `Forecast horizon: +${props.forecast_horizon_hours}h<br>`;
-                // Hours to impact badge for HIGH/CRITICAL cells
-                if (props.risk_level === 'HIGH' || props.risk_level === 'CRITICAL') {
-                    const hoursUntil = Math.max(0, Math.floor((props.risk_score > 0.9 ? 0 : 6)));
-                    popupContent += `<div style="background:#fff3cd;padding:4px 8px;border-radius:4px;margin-top:4px">⚠ Impact in ~${hoursUntil}h</div>`;
-                }
+
             }
             if (isPropagated) {
                 popupContent += `Propagated (hour ${propagationHour})<br>`;
@@ -245,7 +247,6 @@ async function loadH3Cells() {
             // Timeline button for single cell
             if (props.risk_level === 'HIGH' || props.risk_level === 'CRITICAL') {
                 popupContent += `<br><button onclick="showTimelinePopup('${props.h3_index}')" class="btn btn-sm btn-primary" style="margin-top:4px">View 48h Timeline</button>`;
-                popupContent += `<button onclick="simulatePropagationFromCell('${props.h3_index}')" class="btn btn-sm btn-secondary" style="margin-top:4px">Simulate Propagation</button>`;
             }
 
             layer.options.cellData = props;
@@ -472,14 +473,14 @@ function createZonePopup(zone) {
             <div style="padding:10px 12px;background:white">
                 <div style="font-size:13px;margin-bottom:6px">
                     <span style="color:${band.colour};font-weight:700">${band.label}</span>
-                    <span style="margin-left:8px">${(score * 100).toFixed(0)}% risk</span>
+                    <span style="margin-left:8px">${(score * 100).toFixed(0)}/100 index</span>
                 </div>
                 <div style="font-size:12px;color:#666">
                     <div>Threshold: ${(zone.risk_threshold || 0.7) * 100}%</div>
                     <div>Updated: ${timeAgo(zone.updated || zone.created)}</div>
                 </div>
                 <div style="margin-top:8px">
-                    <button onclick="findSafeRouteFromZone(${zone.id})" class="btn btn-sm btn-primary" style="width:100%">Find Safe Route</button>
+                    <button onclick="findSafeRouteFromZone(${zone.id})" class="btn btn-sm btn-primary" style="width:100%">Set as destination</button>
                 </div>
             </div>
         </div>
@@ -538,18 +539,6 @@ async function loadZones() {
             }
         });
 
-        // Fit to zones if we have them
-        if (zones.length > 0) {
-            const bounds = L.latLngBounds();
-            zones.forEach(zone => {
-                if (zone.centroid) {
-                    bounds.extend([zone.centroid.y, zone.centroid.x]);
-                }
-            });
-            if (bounds.isValid()) {
-                gisMap.fitBounds(bounds, { padding: [20, 20] });
-            }
-        }
     } catch (e) {
         console.warn('Failed to load zones:', e);
     }
@@ -632,19 +621,39 @@ async function connectFloodMapSocket() {
     startSocket();
 }
 
+function setGisViewport(requestedView) {
+    const view = requestedView === 'nairobi' ? 'nairobi' : 'kenya';
+    if (view === 'nairobi') {
+        gisMap.setView([-1.2864, 36.8172], 11);
+    } else {
+        gisMap.fitBounds([[-4.8, 33.8], [5.1, 42.0]], { padding: [16, 16] });
+    }
+    document.querySelectorAll('[data-gis-view]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.gisView === view));
+    });
+}
+
 function bindGisControls() {
+    document.querySelectorAll('[data-gis-view]').forEach(button => {
+        button.addEventListener('click', () => setGisViewport(button.dataset.gisView));
+    });
     const searchInput = document.getElementById('gis-search-input');
     const searchBtn = document.getElementById('gis-search-btn');
     const locationBtn = document.getElementById('gis-location-btn');
-    const routeBtn = document.getElementById('gis-safe-route-btn');
+    const routeBtn = document.getElementById('gis-route-btn');
     const toggleBtn = document.getElementById('gis-panel-toggle');
     const closeBtn = document.getElementById('gis-panel-close');
     const legendToggle = document.getElementById('gis-legend-toggle');
 
     if (searchBtn) searchBtn.addEventListener('click', doLocationSearch);
     if (searchInput) searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doLocationSearch(); });
-    if (locationBtn) locationBtn.addEventListener('click', useMyLocation);
+    if (locationBtn) locationBtn.addEventListener('click', () => useMyLocation(false));
     if (routeBtn) routeBtn.addEventListener('click', openRouteMode);
+    document.getElementById('gis-route-form')?.addEventListener('submit', openSelectedRoute);
+    document.getElementById('gis-route-use-location')?.addEventListener('click', () => useMyLocation(true));
+    document.querySelectorAll('[data-gis-route-pick]').forEach(button => {
+        button.addEventListener('click', () => setRoutePick(button.dataset.gisRoutePick));
+    });
     if (toggleBtn) toggleBtn.addEventListener('click', togglePanel);
     if (closeBtn) closeBtn.addEventListener('click', () => {
         const panel = document.getElementById('gis-panel');
@@ -662,15 +671,17 @@ function bindGisControls() {
         if (label) label.textContent = isCollapsed ? 'Show legend' : 'Hide legend';
     });
 
-    gisMap.on('click', (e) => {
-        const { lat, lng } = e.latlng;
+    gisMap.on('click', (event) => {
+        const { lat, lng } = event.latlng;
+        if (routePick) {
+            applyRoutePin(routePick, lat, lng);
+            setRoutePick('cancel');
+            return;
+        }
         if (userMarker) userMarker.remove();
+        if (accuracyCircle) accuracyCircle.remove();
         userMarker = L.marker([lat, lng]).addTo(gisMap);
         checkLocationRisk(lat, lng);
-        showNearbyEmergencyServices(lat, lng);
-        if (typeof FloodLocation !== 'undefined') {
-            FloodLocation.setManual(lat, lng, 5);
-        }
     });
 
     // Layer toggles
@@ -745,16 +756,14 @@ async function doLocationSearch() {
             latlng = [result.lat, result.lon];
 
             const marker = L.marker(latlng).addTo(gisMap);
-            marker.bindPopup(`<strong>${result.display_name || query}</strong>`).openPopup();
+            const name = document.createElement('strong');
+            name.textContent = result.display_name || query;
+            marker.bindPopup(name).openPopup();
             searchMarkers.push(marker);
 
             gisMap.setView(latlng, 13);
             checkLocationRisk(result.lat, result.lon);
-            showNearbyEmergencyServices(result.lat, result.lon);
 
-            if (typeof FloodLocation !== 'undefined') {
-                FloodLocation.setManual(result.lat, result.lon, 10);
-            }
         } else {
             showError('Location not found. Try a city name, address, or coordinates (lat,lon).');
         }
@@ -768,120 +777,126 @@ function clearSearchMarkers() {
     searchMarkers = [];
 }
 
-async function useMyLocation() {
-    const btn = document.getElementById('gis-location-btn');
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Locating...';
-    }
-
-    FloodLocation.on((loc, isReal) => {
-        if (!gisMap || !loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return;
-        const latlng = [loc.lat, loc.lon];
-        if (userMarker) userMarker.remove();
-        userMarker = L.marker(latlng, {
-            icon: L.divIcon({
-                className: 'pulse-marker',
-                html: '',
-                iconSize: [20, 20],
-                iconAnchor: [10, 10],
-            }),
-        }).addTo(gisMap);
-
-        if (loc.accuracy && loc.accuracy < 2000) {
-            L.circle(latlng, {
-                radius: loc.accuracy,
-                color: '#EA580C',
-                fillOpacity: 0.05,
-                weight: 1
-            }).addTo(gisMap);
-        }
-
-        gisMap.setView(latlng, (loc.accuracy || 500) < 500 ? 15 : 13);
-        checkLocationRisk(loc.lat, loc.lon);
-        showNearbyEmergencyServices(loc.lat, loc.lon);
-
-        const qualityEl = document.getElementById('gis-location-quality');
-        if (qualityEl && typeof FloodLocation !== 'undefined') {
-            qualityEl.textContent = `Accuracy: ±${Math.round(loc.accuracy || 0)}m | Quality: ${FloodLocation.qualityLabel} (${FloodLocation.quality}%) | Source: ${loc.source || 'GPS'}`;
-        }
-
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'My Location';
-        }
-    });
-
-    FloodLocation.detect('auto');
+function applyRoutePin(which, lat, lng) {
+    const field = document.getElementById(which === 'source' ? 'origin-input' : 'destination-input');
+    if (field) field.value = [lat.toFixed(6), lng.toFixed(6)].join(', ');
+    if (routePins[which]) routePins[which].remove();
+    const label = which === 'source' ? 'A · Start' : 'B · Destination';
+    routePins[which] = L.marker([lat, lng], { title: label, alt: label })
+        .addTo(gisMap).bindTooltip(label, { permanent: true, direction: 'top' });
 }
 
-async function checkLocationRisk(lat, lon) {
-    try {
-        const data = await cachedFetch(`/api/v1/dynamic-zone/?lat=${lat}&lon=${lon}`);
-        if (data && data.risk_score !== undefined) {
-            const riskInfo = getRiskInfo(data.risk_score);
-
-            if (data.risk_score >= 0.7) {
-                showEmergencyAlert(data);
-            }
-
-            // Show info panel with risk details
-            openInfoPanel(data, lat, lon);
-        }
-    } catch (e) {
-        console.warn('Risk check failed:', e);
-    }
-}
-
-function showEmergencyAlert(data) {
-    const existing = document.getElementById('emergency-banner');
-    if (existing) existing.remove();
-
-    const banner = document.createElement('div');
-    banner.id = 'emergency-banner';
-    banner.setAttribute('role', 'alert');
-    banner.setAttribute('aria-live', 'assertive');
-    banner.style.cssText = `
-        position: fixed; top: 64px; left: 0; right: 0; z-index: 2000;
-        background: linear-gradient(90deg, #083B70, #0B5CAD); color: white;
-        padding: 16px 24px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-        animation: slideDown 0.3s ease-out;
-    `;
-
-    banner.innerHTML = `
-        <div style="max-width: 1160px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
-            <div style="display: flex; align-items: center; gap: 12px;">
-                <span style="font-size: 24px;" aria-hidden="true">⚠️</span>
-                <div>
-                    <strong style="font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">High Flood Risk</strong>
-                    <span style="font-size: 13px; opacity: 0.9; margin-left: 8px;">${data.zone_name || 'Current Location'} — ${(data.risk_score * 100).toFixed(0)}% risk</span>
-                </div>
-            </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <button onclick="findSafestRoute()" class="btn btn-sm" style="background: #fff; color: #083B70;">Find Safe Route</button>
-                <button onclick="showSafeZones()" class="btn btn-sm" style="background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.3);">Find Safe Zone</button>
-                <button onclick="showEmergencyContacts()" class="btn btn-sm" style="background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.3);">Contacts</button>
-                <button onclick="closeEmergencyBanner()" class="btn btn-sm" style="background: rgba(255,255,255,0.18); color: #fff;" aria-label="Dismiss emergency alert">✕</button>
-            </div>
-        </div>
-    `;
-
-    document.body.appendChild(banner);
-}
-
-function openInfoPanel(data, lat, lon) {
-    const section = document.getElementById('gis-info-section');
-    if (!section) return;
-
-    const riskInfo = getRiskInfo(data.risk_score || 0);
-
-    document.getElementById('info-name').textContent = data.zone_name || 'Current Location';
-    document.getElementById('info-risk').textContent = `${(data.risk_score * 100).toFixed(0)}%`;
-    document.getElementById('info-severity').textContent = data.severity || riskInfo.label;
-    document.getElementById('info-updated').textContent = data.data_confidence || 'live';
-
+function setRoutePick(which) {
+    routePick = ['source', 'destination'].includes(which) ? which : null;
+    const overlay = document.getElementById('gis-route-pick-overlay');
+    const status = document.getElementById('gis-route-pick-status');
     const panel = document.getElementById('gis-panel');
-    if (panel) panel.classList.remove('collapsed');
+    if (overlay) overlay.hidden = !routePick;
+    if (status && routePick) status.textContent = routePick === 'source' ? 'Tap the map to place your start.' : 'Tap the map to place your destination.';
+    document.querySelectorAll('[data-gis-route-pick]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.gisRoutePick === routePick));
+    });
+    if (routePick) {
+        panel?.classList.add('collapsed');
+        document.getElementById('gis-map')?.focus();
+    } else {
+        panel?.classList.remove('collapsed');
+    }
+    gisMap.invalidateSize();
+}
+
+function readRouteField(id) {
+    const value = (document.getElementById(id)?.value || '').trim();
+    const match = value.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (!match) return null;
+    const lat = Number(match[1]), lng = Number(match[2]);
+    return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
+function openSelectedRoute(event) {
+    event.preventDefault();
+    const origin = readRouteField('origin-input');
+    const destination = readRouteField('destination-input');
+    const status = document.getElementById('gis-route-content');
+    if (!origin || !destination) {
+        if (status) status.textContent = 'Enter coordinates or drop both pins before comparing routes.';
+        return;
+    }
+    try {
+        sessionStorage.setItem('floodguard-route-points', JSON.stringify({ origin, destination }));
+    } catch (_) {
+        if (status) status.textContent = 'Private browsing blocked the point transfer. Open Route Options and set the two points there.';
+        return;
+    }
+    window.location.assign('/safe-route/');
+}
+
+async function useMyLocation(setStart = false) {
+    const btn = document.getElementById(setStart ? 'gis-route-use-location' : 'gis-location-btn');
+    const quality = document.getElementById('gis-location-quality');
+    const label = btn?.textContent;
+    if (btn) { btn.disabled = true; btn.textContent = 'Locating…'; }
+    try {
+        if (!navigator.geolocation) throw Error('Device location is unavailable');
+        const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+            resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        ));
+        const { latitude: lat, longitude: lon, accuracy } = position.coords;
+        if (![lat, lon, accuracy].every(Number.isFinite) || accuracy <= 0) throw Error('Unknown accuracy');
+        if (userMarker) userMarker.remove();
+        if (accuracyCircle) accuracyCircle.remove();
+        userMarker = L.marker([lat, lon], { title: 'Approximate device location' }).addTo(gisMap);
+        accuracyCircle = L.circle([lat, lon], { radius: accuracy, color: '#B45309', fillOpacity: 0.08 }).addTo(gisMap);
+        gisMap.fitBounds(accuracyCircle.getBounds(), { maxZoom: 16, padding: [25, 25] });
+        if (quality) quality.textContent = `Device location ±${Math.ceil(accuracy)} m`;
+        if (setStart && accuracy <= 100) applyRoutePin('source', lat, lon);
+        if (setStart && accuracy > 100) {
+            const status = document.getElementById('gis-route-content');
+            if (status) status.textContent = 'Location is too approximate for a route start. Place the start pin manually.';
+        }
+        await checkLocationRisk(lat, lon, accuracy);
+    } catch (_) {
+        if (quality) quality.textContent = 'Location unavailable. Search for a place or choose a point on the map.';
+        showError('Could not read device location. Select a point on the map instead.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+}
+
+async function checkLocationRisk(lat, lon, accuracy) {
+    const request = ++locationRequest;
+    const risk = document.getElementById('info-risk');
+    const coverage = document.getElementById('info-severity');
+    const title = document.getElementById('info-name');
+    const updated = document.getElementById('info-updated');
+    if (!risk || !coverage) return;
+    if (title) title.textContent = 'Selected location';
+    risk.textContent = 'Checking coverage…';
+    coverage.textContent = 'Not yet assessed';
+    if (updated) updated.textContent = accuracy ? `Device accuracy ±${Math.ceil(accuracy)} m` : 'Map point';
+    try {
+        const data = await fetchJSON('/api/v1/location-coverage/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': (typeof getCookie === 'function' && getCookie('csrftoken')) || document.querySelector('[name=csrfmiddlewaretoken]')?.value || '' },
+            body: JSON.stringify({ lat, lon, ...(accuracy ? { accuracy_m: accuracy } : {}) }),
+        });
+        if (request !== locationRequest) return;
+        const labels = {
+            known_hazard: 'Mapped elevated risk at or near the selected point',
+            no_known_hazard: 'No mapped elevated risk found; not confirmed safe',
+            unknown: 'Risk unknown: incomplete or stale data',
+        };
+        risk.textContent = labels[data.risk_status] || labels.unknown;
+        coverage.textContent = data.coverage_status === 'complete' ? 'Within current monitored coverage' :
+            data.coverage_status === 'partial' ? 'Only part of this area is monitored' : 'Current coverage unavailable';
+        if (data.hazards?.length && title) title.textContent = data.hazards[0].name;
+    } catch (_) {
+        if (request === locationRequest) {
+            risk.textContent = 'Risk unavailable';
+            coverage.textContent = 'No current result. Check official advice.';
+        }
+    }
+    if (request === locationRequest) document.getElementById('gis-panel')?.classList.remove('collapsed');
 }
 
 function openRouteMode() {
@@ -898,99 +913,20 @@ function closeRoutePanel() {
     if (panel) panel.classList.add('collapsed');
 }
 
-function closeEmergencyBanner() {
-    const banner = document.getElementById('emergency-banner');
-    if (banner) banner.remove();
-}
-
-async function showNearbyEmergencyServices(lat, lon) {
-    try {
-        const data = await cachedFetch(`/api/v1/emergency-services/?lat=${lat}&lon=${lon}`);
-        if (data && (data.hospitals?.length || data.shelters?.length)) {
-            addEmergencyMarkers(data);
-        }
-    } catch (e) {
-        console.warn('Failed to load emergency services:', e);
-    }
-}
-
-function addEmergencyMarkers(services) {
-    // Add hospital markers (red cross)
-    services.hospitals?.forEach(h => {
-        const marker = L.marker([h.lat, h.lon], {
-            icon: L.divIcon({
-                className: 'emergency-marker hospital',
-                html: '🏥',
-                iconSize: [24, 24],
-                iconAnchor: [12, 12],
-            }),
-        }).bindPopup(`<strong>Hospital</strong><br>${h.name}`);
-        marker.addTo(gisMap);
-    });
-
-    // Add shelter markers
-    services.shelters?.forEach(s => {
-        const marker = L.marker([s.lat, s.lon], {
-            icon: L.divIcon({
-                className: 'emergency-marker shelter',
-                html: '🛖',
-                iconSize: [24, 24],
-                iconAnchor: [12, 12],
-            }),
-        }).bindPopup(`<strong>Safe Shelter</strong><br>${s.name}`);
-        marker.addTo(gisMap);
-    });
-}
-
-async function findSafestRoute() {
-    const userPos = userMarker ? userMarker.getLatLng() : null;
-    if (!userPos) {
-        showError('Current location not available.');
-        return;
-    }
-
-    // Open route panel and set origin
-    openRouteMode();
-    routeState.origin = { lat: userPos.lat, lng: userPos.lng };
-    const originInput = document.getElementById('origin-input');
-    if (originInput) originInput.value = `${userPos.lat.toFixed(6)}, ${userPos.lng.toFixed(6)}`;
-}
-
 async function findSafeRouteFromZone(zoneId) {
     try {
-        const zone = normaliseList(await fetchJSON('/api/v1/zones/')).find(z => z.id === zoneId);
-        if (zone && zone.centroid) {
+        const zone = normaliseList(await fetchJSON('/api/v1/zones/')).find(item => item.id === zoneId);
+        if (!zone) return;
+        const point = zone.centroid;
+        const lat = Array.isArray(point) ? Number(point[1]) : Number(point?.lat ?? point?.y);
+        const lng = Array.isArray(point) ? Number(point[0]) : Number(point?.lng ?? point?.x);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
             openRouteMode();
-            const latLng = Array.isArray(zone.centroid) ? { lat: zone.centroid[1], lng: zone.centroid[0] } : { lat: zone.centroid.lat, lng: zone.centroid.lng };
-            routeState.destination = latLng;
-            const destInput = document.getElementById('destination-input');
-            if (destInput) destInput.value = `${latLng.lat.toFixed(6)}, ${latLng.lng.toFixed(6)}`;
+            applyRoutePin('destination', lat, lng);
         }
-    } catch (e) {
-        console.warn('Failed to set route from zone:', e);
+    } catch (_) {
+        showError('Could not locate this zone. Set a destination pin instead.');
     }
-}
-
-function showSafeZones() {
-    // Filter and show only safe zones on map
-    if (h3Layer) {
-        h3Layer.eachLayer(layer => {
-            const props = layer.options?.cellData || {};
-            if (props.risk_score > 0.4) {
-                gisMap.removeLayer(layer);
-            }
-        });
-    }
-}
-
-function showEmergencyContacts() {
-    const contacts = `
-        Emergency Contacts:
-        - Kenya Red Cross: 1199
-        - Emergency Services: 999 / 112
-        - Flood Rescue: Contact nearest police station
-    `;
-    alert(contacts);
 }
 
 function showError(message) {
@@ -1042,3 +978,40 @@ window.initGisDashboard = initGisDashboard;
 window.getRiskInfo = getRiskInfo;
 window.loadZones = loadZones;
 window.loadH3Cells = loadH3Cells;
+
+
+const countyScreening = document.getElementById('gis-county-screening');
+const countySelect = document.getElementById('gis-county-select');
+const countyResult = document.getElementById('gis-county-result');
+let countyRows;
+countyScreening?.addEventListener('toggle', async () => {
+    if (!countyScreening.open || countyRows) return;
+    countyResult.textContent = 'Loading county readings…';
+    try {
+        const response = await fetch('/api/v1/kenya-screening/');
+        if (!response.ok) throw new Error('weather unavailable');
+        const data = await response.json();
+        countyRows = new Map(data.counties.map(row => [row.id, row]));
+        for (const row of data.counties) countySelect.add(new Option(row.name, row.id));
+        countySelect.disabled = false;
+        const fresh = data.counties.filter(row => row.status === 'fresh').length;
+        countyResult.textContent = fresh + ' of 47 county weather points have current data.';
+    } catch {
+        countyResult.textContent = 'County weather is unavailable. Close and reopen to retry.';
+    }
+});
+countySelect?.addEventListener('change', () => {
+    const row = countyRows?.get(countySelect.value);
+    if (!row) {
+        countyResult.textContent = 'Choose a county to inspect its representative weather point.';
+        return;
+    }
+    const rainfall = row.rainfall_next_24h_mm;
+    const time = row.as_of ? new Date(row.as_of).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' }) + ' EAT' : '';
+    countyResult.textContent = rainfall === null
+        ? row.name + ': no rainfall estimate available.'
+        : row.name + ': ' + rainfall + ' mm (24h forecast). ' + (row.status === 'stale' ? 'Stale reading, not current. ' : '') + 'Updated ' + time + '.';
+    if (gisMap && Number.isFinite(row.latitude) && Number.isFinite(row.longitude)) {
+        gisMap.setView([row.latitude, row.longitude], 9);
+    }
+});

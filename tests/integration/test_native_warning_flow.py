@@ -46,7 +46,7 @@ class NativeWarningFlowTests(TestCase):
             })
 
     def test_gis_route_polygon_and_empty_viewport(self):
-        self.assertRedirects(self.client.get('/map/'), '/gis/', fetch_redirect_response=False)
+        self.assertRedirects(self.client.get('/map/'), '/gis/', status_code=301, fetch_redirect_response=False)
         self.assertEqual(self.client.get('/gis/').status_code, 200)
         outside = self.client.get('/api/v1/zones/', {'bbox': '36,-2,37,-1'})
         self.assertNotIn('Synthetic Pilot Zone', outside.content.decode())
@@ -103,3 +103,46 @@ class NativeWarningFlowTests(TestCase):
                 email.assert_called_once()
                 self.assertEqual(email.call_args.args[0].username, 'inside')
         self.assertEqual(AlertLog.objects.get().channel, 'Email')
+
+    @override_settings(GRAPHOPPER_API_KEY='test-only')
+    def test_route_crosses_polygon_between_vertices_and_deduplicates_options(self):
+        self.zone.metadata = {'route_risk_observed_at': timezone.now().isoformat()}
+        self.zone.save(update_fields=['metadata'])
+        crossed = {'distance': 42000, 'time': 1800000, 'points': {'coordinates': [[34.7, -0.2], [35.1, -0.2]]}}
+        unknown = {'distance': 47000, 'time': 1800000, 'points': {'coordinates': [[34.7, -0.2], [34.7, -0.05], [35.1, -0.05], [35.1, -0.2]]}}
+        with patch('requests.get', return_value=MagicMock(status_code=200, json=lambda: {'paths': [crossed, crossed, unknown]})) as provider:
+            result = self.client.post('/api/v1/safe-route/', {
+                'origin': {'lat': -0.2, 'lng': 34.7},
+                'destination': {'lat': -0.2, 'lng': 35.1},
+                'vehicle': 'car',
+            }, format='json')
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result['Cache-Control'], 'no-store')
+            self.assertIn(('profile', 'car'), provider.call_args.kwargs['params'])
+            self.assertIn(('algorithm', 'alternative_route'), provider.call_args.kwargs['params'])
+        routes = result.json()['routes']
+        self.assertEqual([route['risk_status'] for route in routes], ['unknown', 'known_hazard'])
+        self.assertEqual(routes[1]['hazards'][0]['name'], self.zone.name)
+        self.assertIsNone(routes[0]['flood_risk'])
+
+    @override_settings(GRAPHOPPER_API_KEY='')
+    def test_route_unavailable_does_not_invent_alternative(self):
+        with patch('requests.get') as provider:
+            response = self.client.post('/api/v1/safe-route/', {
+                'origin': {'lat': -0.2, 'lng': 34.7}, 'destination': {'lat': -0.2, 'lng': 35.1},
+            }, format='json')
+        provider.assert_not_called()
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('routes', response.json())
+
+    def test_gps_accuracy_crosses_zone_and_county_read_is_cache_only(self):
+        self.zone.metadata = {'route_risk_observed_at': timezone.now().isoformat()}
+        self.zone.save(update_fields=['metadata'])
+        response = self.client.post('/api/v1/location-coverage/', {'lat': -0.2, 'lon': 35.0002, 'accuracy_m': 50}, format='json')
+        self.assertEqual(response.json()['coverage_status'], 'partial')
+        self.assertEqual(response.json()['risk_status'], 'known_hazard')
+        with patch('requests.get') as provider:
+            response = self.client.get('/api/v1/kenya-screening/')
+        provider.assert_not_called()
+        self.assertEqual(len(response.json()['counties']), 47)
+        self.assertEqual(response.json()['status'], 'unknown')

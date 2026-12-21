@@ -1,6 +1,10 @@
 {% extends 'base.html' %}
 {% load static %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/flood-operations.css' %}?v={{ STATIC_VERSION }}" />
+{% endblock %}
+
 {% block content %}
 <section class="dashboard admin-dashboard">
     <div class="dashboard-controlbar" aria-label="Admin dashboard navigation">
@@ -30,30 +34,47 @@
     </aside>
     <div class="container dashboard-content">
         <div class="dashboard-header">
-            <h1 class="section-title">Command Center</h1>
-            <p class="section-subtitle">System-wide flood monitoring and emergency oversight</p>
+            <h1 class="section-title">Flood operations</h1>
+            <p class="section-subtitle">Monitor risk estimates, data sources and alert delivery.</p>
         </div>
 
         <div id="tab-content-overview" class="admin-tab-content active" role="tabpanel" aria-labelledby="tab-overview">
+            <section class="dashboard-section card fg-delivery" aria-labelledby="fg-delivery-heading">
+                <div class="section-header compact">
+                    <h2 class="card-title" id="fg-delivery-heading">Alert delivery</h2>
+                    <span class="fg-window">Last 24 hours · snapshot on page load</span>
+                </div>
+                {% if alert_delivery_summary %}
+                <dl class="fg-delivery-grid">
+                    <div><dt>Queued</dt><dd>{{ alert_delivery_summary.queued|default_if_none:"Unknown" }}</dd><small>Awaiting a send result</small></div>
+                    <div><dt>Provider accepted</dt><dd>{{ alert_delivery_summary.accepted|default_if_none:"Unknown" }}</dd><small>Receipt not confirmed</small></div>
+                    <div><dt>Delivery confirmed</dt><dd>{{ alert_delivery_summary.delivered|default_if_none:"Unknown" }}</dd><small>Provider reported delivery</small></div>
+                    <div><dt>Failed or undelivered</dt><dd>{{ alert_delivery_summary.failed|default_if_none:"Unknown" }}</dd><small>Review failed attempts</small></div>
+                </dl>
+                {% else %}
+                <p>Delivery totals are unavailable. Unknown does not mean zero.</p>
+                {% endif %}
+                <p class="fg-coverage-note">Counts are alert records, not the number of people reached. An accepted message does not prove delivery or that anyone read it.</p>
+            </section>
             <div class="stats-grid">
-                <div class="stat-card card"><span>Active Zones</span><strong id="total-zones">--</strong><small>Monitored areas</small></div>
-                <div class="stat-card card"><span>High Risk Zones</span><strong id="high-risk-zones" class="text-warning">0</strong><small>Elevated but not critical</small></div>
-                <div class="stat-card card"><span>Critical Zones</span><strong id="critical-zones" class="text-danger">0</strong><small>Immediate attention</small></div>
-                <div class="stat-card card"><span>Pending Reports</span><strong id="pending-reports">0</strong><small>Awaiting review</small></div>
-                <div class="stat-card card"><span>Alerts Sent (24h)</span><strong id="alerts-24h">0</strong><small>SMS + Email</small></div>
+                <div class="stat-card card"><span>Monitored zones</span><strong id="total-zones">--</strong><small>Configured monitoring areas</small></div>
+                <div class="stat-card card"><span>High-risk zones</span><strong id="high-risk-zones" class="text-warning">--</strong><small>Based on current estimates</small></div>
+                <div class="stat-card card"><span>Critical zones</span><strong id="critical-zones" class="text-danger">--</strong><small>Prioritize for review</small></div>
+                <div class="stat-card card"><span>Reports this week</span><strong id="pending-reports">--</strong><small>All review statuses</small></div>
             </div>
 
             <section class="dashboard-section card">
                 <div class="section-header compact">
-                    <h2 class="card-title">System Health</h2>
-                    <span id="data-confidence" class="status-badge pending">Checking</span>
+                    <h2 class="card-title">Data source configuration</h2>
+                    <span id="data-confidence" class="status-badge pending">Checking configuration</span>
                 </div>
                 <div class="dashboard-grid">
-                    <div class="stat-card card"><span>Data Sources</span><strong id="data-sources-active">--/6</strong><small>Checking providers</small></div>
+                    <div class="stat-card card"><span>Data Sources</span><strong id="data-sources-active">--/6</strong><small>Configured providers</small></div>
                     <div class="stat-card card"><span>Open-Meteo</span><strong id="source-open-meteo">--</strong><small>River discharge</small></div>
                     <div class="stat-card card"><span>Weather APIs</span><strong id="source-weather-count">--</strong><small>OpenWeather, Tomorrow.io, WeatherAPI</small></div>
                     <div class="stat-card card"><span>Satellite</span><strong id="source-satellite-count">--</strong><small>NASA GPM, Google Earth Engine</small></div>
                 </div>
+                <p class="fg-coverage-note">A configured provider can still be delayed or unavailable. Confirm the data timestamp before relying on an estimate.</p>
                 <div id="data-sources-list" class="card-meta" style="margin-top: 12px;">
                     <div class="skeleton skeleton-line"></div>
                     <div class="skeleton skeleton-line"></div>
@@ -63,23 +84,26 @@
 
             <section class="dashboard-section card">
                 <div class="section-header compact">
-                    <h2 class="card-title">Global Zone Status</h2>
+                    <h2 class="card-title">Monitoring map</h2>
                     <div class="map-controls-mini">
                         <label><input type="checkbox" id="show-heatmap" checked> Heatmap</label>
                         <label><input type="checkbox" id="show-clusters" checked> Clusters</label>
                     </div>
                 </div>
-                <div id="admin-map" class="map-container large" style="height: 500px;"></div>
+                <div class="fg-quick-views" role="group" aria-label="Go to an area">
+                    <button class="btn btn-secondary" type="button" data-admin-map-view="kenya">Kenya</button>
+                    <button class="btn btn-secondary" type="button" data-admin-map-view="nairobi">Nairobi</button>
+                </div>
+                <p class="fg-coverage-note">Kenya-wide map extent does not mean Kenya-wide monitoring. The map shows configured zones; an unmarked area is not a safety clearance.</p>
+                <div id="admin-map" class="map-container large fg-admin-map" aria-label="Interactive monitoring map"></div>
             </section>
 
             <section class="dashboard-section card">
                 <div class="section-header compact">
-                    <h2 class="card-title">Recent Alerts</h2>
-                    <a href="#" class="btn btn-sm" aria-label="View all alerts">View All</a>
+                    <h2 class="card-title">Recent alert records</h2>
+                    <button type="button" class="btn btn-sm" id="fg-view-all-alerts">Browse alert records</button>
                 </div>
-                <div class="alerts-feed" id="alerts-feed">
-                    <div class="skeleton skeleton-line"></div>
-                </div>
+                {% include "dashboard/alert_records_table.html" %}
             </section>
         </div>
 
@@ -106,17 +130,8 @@
         </div>
 
         <div id="tab-content-alerts" class="admin-tab-content" role="tabpanel" aria-labelledby="tab-alerts">
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead>
-                        <tr><th>ID</th><th>Zone</th><th>Risk</th><th>Sent</th><th>Status</th></tr>
-                    </thead>
-                    <tbody id="alerts-table-body">
-                        <tr class="empty-state" style="display:none;"><td colspan="5">No alerts found.</td></tr>
-                        <tr><td colspan="5"><span class="skeleton skeleton-line"></span></td></tr>
-                    </tbody>
-                </table>
-            </div>
+            <h2 class="card-title">Alert records</h2>
+            {% include "dashboard/alert_records_table.html" %}
         </div>
 
         <div id="tab-content-reports" class="admin-tab-content" role="tabpanel" aria-labelledby="tab-reports">

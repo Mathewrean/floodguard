@@ -92,7 +92,7 @@ def universal_search(query, user=None, lat=None, lon=None, radius_km=50):
             result['nearby_hospitals'] = _find_nearby_hospitals(lat, lon, radius_km)
             result['nearby_police'] = _find_nearby_police(lat, lon, radius_km)
             result['nearby_fire_stations'] = _find_nearby_fire_stations(lat, lon, radius_km)
-            result['safe_routes'] = _get_safe_routes(lat, lon)
+            result['safe_routes'] = []  # No route without an explicit destination.
             result['decision_support'] = _generate_decision_support(lat, lon, result)
             result['population_exposure'] = _estimate_population_exposure(lat, lon)
             result['infrastructure_exposure'] = _estimate_infrastructure_exposure(lat, lon)
@@ -438,16 +438,6 @@ def _find_nearby_fire_stations(lat, lon, radius_km):
     return []
 
 
-def _get_safe_routes(lat, lon):
-    """Get safe route options from coordinates."""
-    try:
-        from core.views import _provide_safe_routes
-        routes = _provide_safe_routes(lat, lon)
-        return routes[:3] if routes else []
-    except Exception:
-        return []
-
-
 def _generate_decision_support(lat, lon, search_result):
     """Generate decision support JSON."""
     risk = search_result.get('flood_risk', {}) or {}
@@ -460,11 +450,11 @@ def _generate_decision_support(lat, lon, search_result):
     decision = {
         'current_situation': _assess_situation(risk_score, weather),
         'evidence': _collect_evidence(weather, risk),
-        'flood_probability': f"{risk_score * 100:.1f}%",
-        'expected_water_depth': _estimate_depth(risk_score),
-        'expected_velocity': _estimate_velocity(risk_score),
-        'expected_arrival_time': '0-2 hours' if risk_score > 0.7 else '2-6 hours' if risk_score > 0.4 else '>6 hours',
-        'expected_duration': '24-48 hours' if risk_score > 0.7 else '6-24 hours' if risk_score > 0.4 else '<6 hours',
+        'flood_probability': None,  # No calibrated model for this measurement.
+        'expected_water_depth': None,  # No calibrated model for this measurement.
+        'expected_velocity': None,  # No calibrated model for this measurement.
+        'expected_arrival_time': None,  # No calibrated model for this measurement.
+        'expected_duration': None,  # No calibrated model for this measurement.
         'confidence': risk.get('confidence', 'low') if risk else 'low',
         'risk_drivers': _identify_risk_drivers(weather),
         'affected_population': pop_exp.get('estimated_population', 0),

@@ -1,0 +1,23 @@
+{% load tz %}
+                {% if recent_alert_activity %}
+                <div class="table-responsive">
+                    <table class="data-table fg-alert-table">
+                        <caption>Latest records when this page loaded · East Africa Time (EAT)</caption>
+                        <thead><tr><th scope="col">Zone</th><th scope="col">Channel</th><th scope="col">Created</th><th scope="col">Delivery status</th></tr></thead>
+                        <tbody>
+                        {% timezone "Africa/Nairobi" %}
+                        {% for alert in recent_alert_activity %}
+                        <tr>
+                            <td>{{ alert.alert_zone.name }}</td>
+                            <td>{{ alert.channel }}</td>
+                            <td><time datetime="{{ alert.triggered_at|date:'c' }}">{{ alert.triggered_at|date:'d M Y, H:i' }}</time></td>
+                            <td><span class="fg-delivery-badge" data-state="{{ alert.delivery_status }}">{% if alert.delivery_status == 'pending' or alert.delivery_status == 'queued' %}Queued{% elif alert.delivery_status == 'sent' or alert.delivery_status == 'accepted' %}Provider accepted{% elif alert.delivery_status == 'delivered' %}Delivery confirmed{% elif alert.delivery_status == 'failed' %}Failed{% elif alert.delivery_status == 'undelivered' %}Undelivered{% else %}Unknown{% endif %}</span></td>
+                        </tr>
+                        {% endfor %}
+                        {% endtimezone %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                    <p>No recent alert records to display.</p>
+                {% endif %}

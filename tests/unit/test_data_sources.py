@@ -97,7 +97,7 @@ def test_data_sources_read_keys_from_django_settings(monkeypatch, settings):
 
 def _stub_open_meteo(monkeypatch, *, omit_hour=False):
     from datetime import UTC, datetime, timedelta
-    from core.data_sources import open_meteo
+    from core.data_sources import forecast, open_meteo
 
     class Clock(datetime):
         @classmethod
@@ -124,13 +124,13 @@ def _stub_open_meteo(monkeypatch, *, omit_hour=False):
 
     def get(url, *, params, timeout):
         calls.append((url, params))
-        if url == open_meteo.FLOOD_URL:
+        if url == forecast.FLOOD_URL:
             return Response({'daily': {'time': dates, 'river_discharge': [999, *range(7)]}})
-        assert url == open_meteo.WEATHER_URL
+        assert url == forecast.WEATHER_URL
         return Response({'hourly': {'time': hours, 'precipitation': weather_values, 'rain': list(range(72))}})
 
     monkeypatch.setattr(open_meteo, 'datetime', Clock)
-    monkeypatch.setattr(open_meteo.requests, 'get', get)
+    monkeypatch.setattr(forecast.requests, 'get', get)
     return open_meteo.OpenMeteoSource(), calls
 
 

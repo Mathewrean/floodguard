@@ -3,79 +3,56 @@
 
 {% block extra_head %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="{% static 'css/flood-operations.css' %}?v={{ STATIC_VERSION }}" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 {% endblock %}
 
 {% block content %}
-<section class="safe-route-page">
-    <div class="safe-route-panel" role="region" aria-label="Safe route panel">
-        <div class="safe-route-header">
-            <span class="eyebrow">Safe-Route Navigation</span>
-            <h1>Choose a safer path before you move.</h1>
-            <p>Pick your current location and destination, then compare fastest, balanced, and safest route options based on live FloodGuard risk data.</p>
-        </div>
+<section class="safe-route-page fg-route-planner">
+    <section class="safe-route-panel" aria-labelledby="fg-planner-title">
+        <header class="safe-route-header">
+            <h1 id="fg-planner-title">Flood-aware route planner</h1>
+            <p>Compare road routes and see where FloodGuard has risk estimates. These options are not verified safe. Never enter floodwater.</p>
+        </header>
 
-        <div class="route-picker-card">
+        <form class="route-picker-card fg-route-form" id="route-options-form" novalidate>
+            {% csrf_token %}
+            <p id="route-input-help" class="fg-coverage-note">Search for a place, enter latitude and longitude separated by a comma, or choose a point on the map.</p>
             <div class="route-field-group">
-                <label for="origin-input">Origin</label>
-                <div class="route-field-row">
-                    <input id="origin-input" type="text" placeholder="Use GPS or click the map" aria-label="Origin location" required>
-                    <button id="use-current-location" class="btn btn-primary btn-sm" type="button" aria-label="Use current GPS location">Use GPS</button>
+                <label for="origin-input">Starting point</label>
+                <input id="origin-input" type="text" placeholder="Place name or lat, lon" autocomplete="off" maxlength="160" aria-describedby="route-input-help origin-snap-status">
+                <div class="fg-route-actions">
+                    <button type="button" class="btn btn-secondary" data-route-search="origin">Search for start</button>
+                    <button type="button" class="btn btn-secondary" data-route-pick="origin" aria-pressed="false">Pick start on map</button>
+                    <button id="use-current-location" class="btn btn-secondary" type="button">Use my location</button>
                 </div>
-                <small id="origin-snap-status">Waiting for origin.</small>
+                <small id="origin-snap-status" role="status">No starting point selected.</small>
+                <div id="origin-choices" class="fg-route-choices" aria-label="Starting point matches"></div>
             </div>
 
             <div class="route-field-group">
                 <label for="destination-input">Destination</label>
-                <input id="destination-input" type="text" placeholder="Click the map to set destination" aria-label="Destination location" required>
-                <small id="destination-snap-status">Waiting for destination.</small>
-            </div>
-
-            <div class="route-mode-selector" role="group" aria-label="Route preference">
-                <button type="button" class="mode-chip active" data-profile="balanced" aria-label="Balanced route">Balanced</button>
-                <button type="button" class="mode-chip" data-profile="safest" aria-label="Safest route">Safest</button>
-                <button type="button" class="mode-chip" data-profile="fastest" aria-label="Fastest route">Fastest</button>
-            </div>
-
-            <button id="calculate-route" class="btn btn-accent btn-block" type="button" aria-label="Calculate safe route">Calculate Safe Route</button>
-            <div id="route-status" class="route-status" aria-live="polite">Tip: first click sets origin, second click sets destination.</div>
-        </div>
-
-        <div id="route-results" class="route-results" role="region" aria-label="Route results">
-        <div class="route-result-card">
-            <div class="route-result-header">
-                <h3>Route Result</h3>
-                <span class="route-profile-badge">Balanced</span>
-            </div>
-            <div class="route-result-details">
-                <div class="route-stat">
-                    <span class="route-stat-label">Distance</span>
-                    <span class="route-stat-value">-- km</span>
+                <input id="destination-input" type="text" placeholder="Place name or lat, lon" autocomplete="off" maxlength="160" aria-describedby="route-input-help destination-snap-status">
+                <div class="fg-route-actions">
+                    <button type="button" class="btn btn-secondary" data-route-search="destination">Search for destination</button>
+                    <button type="button" class="btn btn-secondary" data-route-pick="destination" aria-pressed="false">Pick destination on map</button>
                 </div>
-                <div class="route-stat">
-                    <span class="route-stat-label">ETA</span>
-                    <span class="route-stat-value">-- min</span>
-                </div>
-                <div class="route-stat">
-                    <span class="route-stat-label">Risk Level</span>
-                    <span class="route-stat-value">--</span>
-                </div>
+                <small id="destination-snap-status" role="status">No destination selected.</small>
+                <div id="destination-choices" class="fg-route-choices" aria-label="Destination matches"></div>
             </div>
-            <div class="route-result-map" aria-label="Route map preview">
-                <div class="route-map-placeholder">Map preview</div>
-            </div>
-        </div>
-    </div>
-    </div>
 
-    <div class="safe-route-map-shell">
-        <div id="safe-route-map" class="safe-route-map"></div>
-        <div class="precision-crosshair" aria-hidden="true"></div>
+            <button id="calculate-route" class="btn btn-accent btn-block" type="submit">Compare route options</button>
+            <div id="route-status" class="route-status" role="status">Choose a starting point and a destination.</div>
+        </form>
+
+        <div id="route-results" class="route-results" role="region" aria-label="Route results"></div>
+    </section>
+
+    <div class="safe-route-map-shell" id="route-map-section">
+        <div id="safe-route-map" class="safe-route-map" aria-label="Interactive route map"></div>
         <div class="safe-route-map-tools">
-            <strong>Precision Picker</strong>
-            <span><i class="legend-dot safe"></i> Safer route</span>
-            <span><i class="legend-dot warning"></i> Balanced route</span>
-            <span><i class="legend-dot high"></i> Risk exposure</span>
+            <p id="route-map-status" role="status">Use a “Pick on map” button to place or replace a pin.</p>
+            <button type="button" class="btn btn-secondary" id="route-pick-cancel" hidden>Cancel selection</button>
         </div>
     </div>
 </section>

@@ -1,0 +1,290 @@
+{
+  "source": "geoBoundaries 2020 ADM1 (RCMRD GeoPortal, Africa GeoPortal; Public Domain)",
+  "url": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/KEN/ADM1/geoBoundaries-KEN-ADM1_simplified.geojson",
+  "source_sha256": "5404ffc8b3e0c9edb66bcc6cb695acc3ef3365df0c8abd652c43de830f560b3a",
+  "method": "GEOS point_on_surface of each simplified county geometry, rounded to 5 decimal places and checked against its source geometry; one representative point per county",
+  "counties": [
+    {
+      "id": "KE-01",
+      "name": "Baringo",
+      "latitude": 0.71813,
+      "longitude": 36.01774
+    },
+    {
+      "id": "KE-02",
+      "name": "Bomet",
+      "latitude": -0.69995,
+      "longitude": 35.23509
+    },
+    {
+      "id": "KE-03",
+      "name": "Bungoma",
+      "latitude": 0.78342,
+      "longitude": 34.71636
+    },
+    {
+      "id": "KE-04",
+      "name": "Busia",
+      "latitude": 0.37637,
+      "longitude": 34.26441
+    },
+    {
+      "id": "KE-05",
+      "name": "Elgeyo-Marakwet",
+      "latitude": 0.74263,
+      "longitude": 35.55912
+    },
+    {
+      "id": "KE-06",
+      "name": "Embu",
+      "latitude": -0.53162,
+      "longitude": 37.66384
+    },
+    {
+      "id": "KE-07",
+      "name": "Garissa",
+      "latitude": -0.52406,
+      "longitude": 40.32497
+    },
+    {
+      "id": "KE-08",
+      "name": "Homa Bay",
+      "latitude": -0.55971,
+      "longitude": 34.33288
+    },
+    {
+      "id": "KE-09",
+      "name": "Isiolo",
+      "latitude": 1.04111,
+      "longitude": 38.73834
+    },
+    {
+      "id": "KE-10",
+      "name": "Kajiado",
+      "latitude": -2.11774,
+      "longitude": 36.78314
+    },
+    {
+      "id": "KE-11",
+      "name": "Kakamega",
+      "latitude": 0.49897,
+      "longitude": 34.8005
+    },
+    {
+      "id": "KE-12",
+      "name": "Kericho",
+      "latitude": -0.23629,
+      "longitude": 35.49934
+    },
+    {
+      "id": "KE-13",
+      "name": "Kiambu",
+      "latitude": -1.03693,
+      "longitude": 36.84648
+    },
+    {
+      "id": "KE-14",
+      "name": "Kilifi",
+      "latitude": -3.15155,
+      "longitude": 39.66273
+    },
+    {
+      "id": "KE-15",
+      "name": "Kirinyaga",
+      "latitude": -0.46821,
+      "longitude": 37.30046
+    },
+    {
+      "id": "KE-16",
+      "name": "Kisii",
+      "latitude": -0.73888,
+      "longitude": 34.75393
+    },
+    {
+      "id": "KE-17",
+      "name": "Kisumu",
+      "latitude": -0.19525,
+      "longitude": 34.7778
+    },
+    {
+      "id": "KE-18",
+      "name": "Kitui",
+      "latitude": -1.5577,
+      "longitude": 38.37055
+    },
+    {
+      "id": "KE-19",
+      "name": "Kwale",
+      "latitude": -4.11984,
+      "longitude": 39.06307
+    },
+    {
+      "id": "KE-20",
+      "name": "Laikipia",
+      "latitude": 0.28755,
+      "longitude": 36.79403
+    },
+    {
+      "id": "KE-21",
+      "name": "Lamu",
+      "latitude": -2.06345,
+      "longitude": 40.54204
+    },
+    {
+      "id": "KE-22",
+      "name": "Machakos",
+      "latitude": -1.27642,
+      "longitude": 37.39742
+    },
+    {
+      "id": "KE-23",
+      "name": "Makueni",
+      "latitude": -2.25388,
+      "longitude": 37.87601
+    },
+    {
+      "id": "KE-24",
+      "name": "Mandera",
+      "latitude": 3.28152,
+      "longitude": 40.66477
+    },
+    {
+      "id": "KE-25",
+      "name": "Marsabit",
+      "latitude": 2.85588,
+      "longitude": 37.71373
+    },
+    {
+      "id": "KE-26",
+      "name": "Meru",
+      "latitude": 0.22576,
+      "longitude": 37.77744
+    },
+    {
+      "id": "KE-27",
+      "name": "Migori",
+      "latitude": -1.02024,
+      "longitude": 34.3091
+    },
+    {
+      "id": "KE-28",
+      "name": "Mombasa",
+      "latitude": -3.99014,
+      "longitude": 39.70137
+    },
+    {
+      "id": "KE-29",
+      "name": "Murang'a",
+      "latitude": -0.82483,
+      "longitude": 37.00131
+    },
+    {
+      "id": "KE-30",
+      "name": "Nairobi City",
+      "latitude": -1.30217,
+      "longitude": 36.82679
+    },
+    {
+      "id": "KE-31",
+      "name": "Nakuru",
+      "latitude": -0.46172,
+      "longitude": 36.09878
+    },
+    {
+      "id": "KE-32",
+      "name": "Nandi",
+      "latitude": 0.22559,
+      "longitude": 35.12115
+    },
+    {
+      "id": "KE-33",
+      "name": "Narok",
+      "latitude": -1.29981,
+      "longitude": 35.46997
+    },
+    {
+      "id": "KE-34",
+      "name": "Nyamira",
+      "latitude": -0.65094,
+      "longitude": 34.93295
+    },
+    {
+      "id": "KE-35",
+      "name": "Nyandarua",
+      "latitude": -0.38999,
+      "longitude": 36.49531
+    },
+    {
+      "id": "KE-36",
+      "name": "Nyeri",
+      "latitude": -0.31541,
+      "longitude": 36.92835
+    },
+    {
+      "id": "KE-37",
+      "name": "Samburu",
+      "latitude": 1.54128,
+      "longitude": 36.93917
+    },
+    {
+      "id": "KE-38",
+      "name": "Siaya",
+      "latitude": -0.05203,
+      "longitude": 34.20481
+    },
+    {
+      "id": "KE-39",
+      "name": "Taita Taveta",
+      "latitude": -3.41898,
+      "longitude": 38.36559
+    },
+    {
+      "id": "KE-40",
+      "name": "Tana River",
+      "latitude": -1.53732,
+      "longitude": 39.55022
+    },
+    {
+      "id": "KE-41",
+      "name": "Tharaka-Nithi",
+      "latitude": -0.19093,
+      "longitude": 37.96163
+    },
+    {
+      "id": "KE-42",
+      "name": "Trans Nzoia",
+      "latitude": 1.04301,
+      "longitude": 34.98381
+    },
+    {
+      "id": "KE-43",
+      "name": "Turkana",
+      "latitude": 3.17853,
+      "longitude": 35.30347
+    },
+    {
+      "id": "KE-44",
+      "name": "Uasin Gishu",
+      "latitude": 0.48794,
+      "longitude": 35.30605
+    },
+    {
+      "id": "KE-45",
+      "name": "Vihiga",
+      "latitude": 0.08234,
+      "longitude": 34.70769
+    },
+    {
+      "id": "KE-46",
+      "name": "Wajir",
+      "latitude": 1.9214,
+      "longitude": 40.02824
+    },
+    {
+      "id": "KE-47",
+      "name": "West Pokot",
+      "latitude": 1.88877,
+      "longitude": 35.21019
+    }
+  ]
+}
