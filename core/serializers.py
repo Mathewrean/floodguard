@@ -38,9 +38,14 @@ class FloodReadingSerializer(serializers.ModelSerializer):
         ]
 
     def to_representation(self, instance):
+        from .permissions import is_authority_user
+
         data = super().to_representation(instance)
         if instance.location:
             data['location'] = [instance.location.x, instance.location.y]
+        request = self.context.get('request')
+        if request and not is_authority_user(request.user):
+            data.pop('metadata', None)
         return data
 
 
