@@ -151,6 +151,14 @@ async function initLocationButton() {
                     </tr>`;
                     resultsDiv.style.display = 'block';
                 }
+            } else if (!data.has_zone && tableBody && resultsDiv) {
+                const cell = document.createElement('td');
+                cell.colSpan = 4;
+                cell.textContent = data.message || 'No mapped coverage at this location.';
+                const row = document.createElement('tr');
+                row.appendChild(cell);
+                tableBody.replaceChildren(row);
+                resultsDiv.style.display = 'block';
             } else if (data.has_zone) {
                 const zone = data.zone;
                 const band = getRiskBand(zone.risk_score);

@@ -81,9 +81,9 @@
         </div>
 
         <div class="dashboard-two-column">
-            <section class="dashboard-section card" role="region" aria-label="AI Recommendations">
+            <section class="dashboard-section card" role="region" aria-label="Monitoring summary">
                 <div class="section-header compact">
-                    <h2 class="card-title">AI Recommendations</h2>
+                    <h2 class="card-title">Monitoring summary</h2>
                     <span class="card-meta">Powered by Groq</span>
                 </div>
                 <div id="ds-ai-summary">
@@ -178,9 +178,8 @@ async function initDecisionSupport() {
         if (stats.alerts_today !== undefined) {
             document.getElementById('ds-alerts-sent').textContent = stats.alerts_today || 0;
         }
-        if (stats.high_risk_zones !== undefined) {
-            document.getElementById('ds-people-exposed').textContent = (stats.high_risk_zones * 12400).toLocaleString();
-        }
+        document.getElementById('ds-people-exposed').textContent = 'Not measured';
+        document.getElementById('ds-resources').textContent = 'Not connected';
 
         const analysis = aiData.analysis || {};
         const summaryEl = document.getElementById('ds-ai-summary');
@@ -189,7 +188,7 @@ async function initDecisionSupport() {
             summaryEl.innerHTML = `
                 <span class="badge ${riskClass}">${escapeHTML(analysis.overall_risk || 'UNKNOWN')}</span>
                 <p style="margin-top:12px;line-height:1.6">${escapeHTML(analysis.summary)}</p>
-                ${analysis.immediate_actions?.length ? `<ul style="margin-top:12px;padding-left:20px;color:var(--text-muted)">${analysis.immediate_actions.slice(0, 5).map(a => `<li>${escapeHTML(a)}</li>`).join('')}</ul>` : ''}
+                ${aiData.operator_advisory?.text ? `<p><strong>AI draft for operator review (${escapeHTML(aiData.operator_advisory.source || 'local')}):</strong> ${escapeHTML(aiData.operator_advisory.text)}</p>` : ''}
             `;
         }
 
@@ -201,31 +200,10 @@ async function initDecisionSupport() {
             </div>
         `;
 
-        document.getElementById('ds-resource-allocation').innerHTML = `
-            <div style="display:grid;gap:12px">
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><span>Rescue Teams</span><strong>12 Active</strong></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><span>Medical Units</span><strong>8 Deployed</strong></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><span>Evacuation Buses</span><strong>5 Standby</strong></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0"><span>Communication Teams</span><strong>3 On Site</strong></div>
-            </div>
-        `;
-
-        document.getElementById('ds-response-status').innerHTML = `
-            <div style="display:grid;gap:12px">
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><span>NEMA Coordination</span><span class="badge moderate">Active</span></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><span>Kenya Red Cross</span><span class="badge low">Standby</span></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)"><span>County Government</span><span class="badge moderate">Monitoring</span></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0"><span>UN OCHA</span><span class="badge low">Notified</span></div>
-            </div>
-        `;
-
-        document.getElementById('ds-situation-report').innerHTML = `
-            <div style="line-height:1.7;color:var(--text-muted)">
-                <p><strong>Current Situation:</strong> Flood risk monitoring is active across ${stats.zones_count || 0} zones. ${stats.critical_zones || 0} zones are currently at critical risk levels requiring immediate attention.</p>
-                <p style="margin-top:12px"><strong>Weather Outlook:</strong> ${analysis['24h_outlook'] || 'Weather data is being processed. Check back for updated forecasts.'}</p>
-                <p style="margin-top:12px"><strong>Last Updated:</strong> ${new Date().toLocaleString()}</p>
-            </div>
-        `;
+        document.getElementById('ds-resource-allocation').textContent = 'No verified resource feed is connected.';
+        document.getElementById('ds-response-status').textContent = 'Coordination or deployments have not been confirmed in FloodGuard.';
+        document.getElementById('ds-situation-report').textContent =
+            analysis['24h_outlook'] || 'An updated forecast is unavailable.';
 
         const alerts = normaliseList(await fetchJSON('/api/v1/alerts/')).slice(0, 10);
         const timelineEl = document.getElementById('ds-live-timeline');
@@ -240,7 +218,7 @@ async function initDecisionSupport() {
                 </div>
             `).join('');
         } else {
-            timelineEl.innerHTML = '<p class="card-meta">No recent alerts. System is monitoring all zones.</p>';
+            timelineEl.innerHTML = '<p class="card-meta">No recent alert records available.</p>';
         }
 
     } catch (e) {

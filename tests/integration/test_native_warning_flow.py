@@ -146,3 +146,27 @@ class NativeWarningFlowTests(TestCase):
         provider.assert_not_called()
         self.assertEqual(len(response.json()['counties']), 47)
         self.assertEqual(response.json()['status'], 'unknown')
+
+    def test_legacy_location_outside_coverage_does_not_claim_low_risk(self):
+        result = self.client.get('/api/v1/user-zone/', {'lat': -1.3, 'lon': 36.8})
+        self.assertEqual(result.json()['severity'], 'UNKNOWN')
+        self.assertIsNone(result.json()['risk_score'])
+        self.assertFalse(result.json()['live_assessment'])
+
+    def test_ai_public_summary_requires_source_freshness_and_keeps_advisory_private(self):
+        path = '/api/v1/ai-analysis/'
+        with patch('core.analytics.advisory.advisory_summary') as advisory:
+            result = self.client.post(path, {}, format='json')
+            self.assertEqual(result.json()['analysis']['overall_risk'], 'UNKNOWN')
+            advisory.assert_not_called()
+        self.zone.metadata = {'route_risk_observed_at': timezone.now().isoformat()}
+        self.zone.save(update_fields=['metadata'])
+        with patch('core.analytics.advisory.advisory_summary', return_value=('Draft', 'gemini')) as advisory:
+            result = self.client.post(path, {}, format='json')
+            self.assertEqual(result.json()['analysis']['overall_risk'], 'HIGH')
+            self.assertNotIn('operator_advisory', result.json())
+            advisory.assert_not_called()
+            self.client.force_login(User.objects.create_superuser('test-pilot-admin'))
+            result = self.client.post(path, {}, format='json')
+            self.assertEqual(result.json()['operator_advisory']['source'], 'gemini')
+            advisory.assert_called_once_with({'LOW': 0, 'MODERATE': 0, 'HIGH': 1, 'CRITICAL': 0})
