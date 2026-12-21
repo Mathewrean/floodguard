@@ -577,6 +577,7 @@ class H3Cell(models.Model):
 
     class Meta:
         indexes = [
+            models.Index(fields=['parent_index'], name='core_h3cell_parent__idx'),
             models.Index(fields=['resolution']),
             models.Index(fields=['-current_risk_score']),
             models.Index(fields=['-last_updated']),
