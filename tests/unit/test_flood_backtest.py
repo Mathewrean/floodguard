@@ -23,6 +23,7 @@ class Backtest(TestCase):
         result = run([observed(1, 'flood'), observed(2, 'flood'), observed(3, 'no_flood'), observed(4, 'no_flood')],
                      [forecast(1, .8, .8), forecast(2, .3, .6), forecast(3, .8, .2), forecast(4, .3, .3)])
         self.assertEqual(result['scored_pairs'], 4)
+        self.assertEqual(result['status'], 'comparison_available')
         self.assertEqual(result['floodguard']['recall'], .5)
         self.assertEqual(result['floodguard']['false_alarm_ratio'], .5)
         self.assertEqual(result['baseline']['precision'], 1)
@@ -32,7 +33,9 @@ class Backtest(TestCase):
                      [forecast(2, .8, .4, issue=TIMES[0]), forecast(3, '', .4)])
         self.assertEqual(result['scored_pairs'], 0)
         self.assertEqual(list(result['excluded'].values()), [1, 1, 1, 1])
-        self.assertIsNone(result['floodguard']['recall'])
+        self.assertEqual(result['status'], 'not_scored')
+        self.assertNotIn('floodguard', result)
+        self.assertNotIn('baseline', result)
         self.assertFalse(result['comparison_has_both_classes'])
 
     def test_late_forecast_and_unreferenced_labels_rejected(self):
@@ -48,3 +51,9 @@ class Backtest(TestCase):
         row['issued_utc'] = '2024-05-01T00:00:00'
         with self.assertRaisesRegex(ValueError, 'explicit UTC'):
             run([observed(1, 'flood')], [row])
+
+    def test_flood_only_evidence_cannot_establish_false_positive_rate(self):
+        result = run([observed(1, 'flood')], [forecast(1, .8, 1)])
+        self.assertEqual(result['status'], 'one_sided_evidence')
+        self.assertIsNone(result['floodguard']['false_positive_rate'])
+        self.assertFalse(result['comparison_has_both_classes'])

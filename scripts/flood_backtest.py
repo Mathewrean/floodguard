@@ -81,10 +81,24 @@ def evaluate(observations, forecasts, *, hours, cutoff, threshold, baseline_thre
         y.append(label == 'flood')
         model.append(proposed >= threshold)
         reference.append(baseline >= baseline_threshold)
-    return {'lead_hours': hours, 'holdout_start_utc': cutoff.isoformat(), 'scored_pairs': len(y),
-            'flood_days': sum(y), 'no_flood_days': len(y)-sum(y), 'excluded': excludes,
-            'comparison_has_both_classes': bool(any(y) and not all(y)),
-            'floodguard': metrics(y, model), 'baseline': metrics(y, reference)}
+    flood_days = sum(y)
+    no_flood_days = len(y) - flood_days
+    both_classes = bool(flood_days and no_flood_days)
+    result = {
+        'status': 'comparison_available' if both_classes else (
+            'one_sided_evidence' if y else 'not_scored'
+        ),
+        'lead_hours': hours,
+        'holdout_start_utc': cutoff.isoformat(),
+        'scored_pairs': len(y),
+        'flood_days': flood_days,
+        'no_flood_days': no_flood_days,
+        'excluded': excludes,
+        'comparison_has_both_classes': both_classes,
+    }
+    if y:
+        result.update(floodguard=metrics(y, model), baseline=metrics(y, reference))
+    return result
 
 
 def main():

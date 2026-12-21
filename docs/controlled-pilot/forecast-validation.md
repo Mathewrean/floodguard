@@ -27,4 +27,4 @@ python3 scripts/flood_backtest.py observations.csv issued_forecasts.csv \
   --holdout-start 2024-05-01T00:00:00Z --hours 24 --threshold 0.70 --baseline-threshold 0.50
 ```
 
-The command above is an input format example, not a recommended operational threshold or a computed accuracy result. Four synthetic tests verify the scorer, including leakage and missing-data rules. Observed accuracy remains unverified until matched real inputs are available.
+The command above is an input format example, not a recommended operational threshold or a computed accuracy result. The scorer returns `not_scored` without a matched observation and forecast, and `one_sided_evidence` without both flood and non-flood observations. It does not print an empty metric block that could be mistaken for results. Automated tests cover leakage, missing-data rules, and this output distinction. Observed accuracy remains unverified until matched real inputs are available.
