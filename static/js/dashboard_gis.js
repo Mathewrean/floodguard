@@ -808,9 +808,15 @@ async function useMyLocation(setStart = false, automatic = false) {
     if (!automatic && btn) { btn.disabled = true; btn.textContent = 'Locating…'; }
     try {
         if (!navigator.geolocation) throw Error('Device location is unavailable');
-        const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
-            resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-        ));
+        const position = !automatic && window.FGLocationPrecision
+            ? await window.FGLocationPrecision.bestFix(navigator.geolocation, {
+                onProgress: accuracy => {
+                    if (quality) quality.textContent = `Best GPS fix so far: ±${Math.ceil(accuracy)} m`;
+                },
+            })
+            : await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+                resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+            ));
         if (automatic && (requestAtStart !== locationRequest || routePick || btn?.disabled)) return;
         const { latitude: lat, longitude: lon, accuracy } = position.coords;
         if (![lat, lon, accuracy].every(Number.isFinite) || accuracy <= 0) throw Error('Unknown accuracy');
@@ -826,6 +832,7 @@ async function useMyLocation(setStart = false, automatic = false) {
             if (status) status.textContent = 'Location is too approximate for a route start. Place the start pin manually.';
         }
         await checkLocationRisk(lat, lon, accuracy, automatic);
+        if (!setStart) await showNearbyPlace(lat, lon, accuracy, locationRequest);
     } catch (_) {
         if (quality) quality.textContent = 'Location unavailable. Search for a place or choose a point on the map.';
         if (!automatic) showError('Could not read device location. Select a point on the map instead.');
@@ -874,7 +881,31 @@ async function checkLocationRisk(lat, lon, accuracy, automatic = false) {
     if (request === locationRequest) {
         const panel = document.getElementById('gis-panel');
         if (!automatic || window.matchMedia('(min-width: 769px)').matches) panel?.classList.remove('collapsed');
-        if (automatic) showNearMeSummary(title?.textContent, risk.textContent, coverage.textContent, accuracy);
+        if (accuracy) showNearMeSummary(title?.textContent, risk.textContent, coverage.textContent, accuracy);
+    }
+}
+
+let kenyaPlaces;
+async function showNearbyPlace(lat, lon, accuracy, request) {
+    const card = document.getElementById('gis-near-me');
+    const target = card?.querySelector('[data-near-me-place]');
+    const source = document.getElementById('gis-script')?.dataset?.placeData;
+    if (!source || !target || !window.FGLocationPrecision) return;
+    target.textContent = '';
+    try {
+        kenyaPlaces ??= fetch(source, { credentials: 'omit' }).then(r => {
+            if (!r.ok) throw new Error('Place index unavailable');
+            return r.json();
+        });
+        const { places } = await kenyaPlaces;
+        if (locationRequest !== request) return;
+        const place = window.FGLocationPrecision.nearestKenyaPlace(lat, lon, accuracy, places);
+        target.textContent = place
+            ? `${place.approximate ? 'Possible nearby place' : 'Nearest named place'}: ${place.name} (about ${(place.metres / 1000).toFixed(1)} km)`
+            : 'No nearby place name verified.';
+    } catch (_) {
+        kenyaPlaces = undefined;
+        if (locationRequest === request) target.textContent = 'Place names are unavailable offline until the list loads.';
     }
 }
 

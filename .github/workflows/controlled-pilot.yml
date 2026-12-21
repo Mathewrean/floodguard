@@ -51,6 +51,7 @@ jobs:
           python -m compileall -q core floodguard tests
           node --check static/js/dashboard_gis.js
           node tests/ui/test_gis_near_me.cjs
+          node tests/ui/test_location_precision.cjs
           python -m unittest tests.unit.test_forecast_feed_contract tests.unit.test_ai_advisory -v
           PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest --noconftest -o addopts="" -q tests/unit/test_email_transport.py tests/unit/test_data_sources.py -k 'email or open_meteo'
           DJANGO_SETTINGS_MODULE=floodguard.settings PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest --noconftest -o addopts="" -q tests/test_county_screening.py tests/unit/test_route_assessment.py

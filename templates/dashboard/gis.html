@@ -199,6 +199,8 @@
     <div><strong>Near me</strong><button id="gis-near-me-dismiss" class="btn btn-secondary" type="button" aria-label="Dismiss nearby result">×</button></div>
     <p data-near-me-name></p>
     <p data-near-me-result role="status"></p>
+    <p data-near-me-place></p>
+    <small><a href="https://www.geonames.org/" rel="noopener noreferrer">Place names: GeoNames</a></small>
     <small data-near-me-coverage></small>
   </aside>
 
@@ -215,7 +217,8 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/dashboard_gis.js' %}?v={{ STATIC_VERSION }}"></script>
+<script src="{% static 'js/location-precision.js' %}"></script>
+<script id="gis-script" data-place-data="{% static 'data/kenya-places-geonames.json' %}" src="{% static 'js/dashboard_gis.js' %}?v={{ STATIC_VERSION }}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', initGisDashboard);
 </script>
