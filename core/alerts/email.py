@@ -1,10 +1,11 @@
 """
 Email alert system for FloodGuard.
-Sends flood alerts via SMTP email as an alternative to SMS.
+Supports opt-in Resend delivery and optional SMTP failover.
 """
 
 import logging
-from django.core.mail import send_mail, EmailMultiAlternatives
+import requests
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -13,7 +14,7 @@ from django.utils.html import strip_tags
 logger = logging.getLogger(__name__)
 
 
-def build_email_alert(zone, risk_score, recipient_email):
+def build_email_alert(zone, risk_score, recipient_email, *, idempotency_key=None):
     """
     Build and send email alert for flood warning.
     
@@ -48,68 +49,103 @@ def build_email_alert(zone, risk_score, recipient_email):
         'risk_score': round(risk_score * 100, 1),
         'severity': severity,
         'risk_threshold': round(zone.risk_threshold * 100, 1),
-        'timestamp': severity,
+        'timestamp': timezone.now(),
     }
     
-    return send_email_alert(recipient_email, subject, template, context)
+    return send_email_alert(
+        recipient_email, subject, template, context, idempotency_key=idempotency_key,
+    )
 
 
-def send_email_alert(recipient_email, subject, template, context):
-    """
-    Send email using HTML template with plain text fallback.
-    """
-    if not settings.EMAIL_BACKEND or 'django.core.mail.backends.smtp.EmailBackend' not in settings.EMAIL_BACKEND:
-        logger.warning("Email backend not configured; skipping email to %s", recipient_email)
-        return False
-    
+# Client errors that explicitly reject this request. Treat 408, 409, generic
+# 5xx, and unrecognized responses as potentially already processed.
+_RESEND_REJECTIONS = frozenset({400, 401, 403, 404, 405, 413, 415, 422, 429})
+
+
+def _send_resend(sender, recipient, subject, html, plain, timeout, idempotency_key):
+    api_key = getattr(settings, 'RESEND_API_KEY', '') or ''
+    if not api_key.strip():
+        return 'unavailable'
+    headers = {'Authorization': f'Bearer {api_key}', 'User-Agent': 'FloodGuard/1.0'}
+    if idempotency_key is not None:
+        if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 256 or not all(
+            33 <= ord(char) <= 126 for char in idempotency_key
+        ):
+            logger.warning("FloodGuard email skipped: invalid idempotency key")
+            return 'ambiguous'
+        headers['Idempotency-Key'] = idempotency_key
     try:
-        # Render HTML email
-        html_content = render_to_string(template, context)
-        text_content = strip_tags(html_content)
-        
-        # Create email message
-        email = EmailMultiAlternatives(
-            subject=subject,
-            body=text_content,
-            from_email=settings.DEFAULT_FROM_EMAIL if hasattr(settings, 'DEFAULT_FROM_EMAIL') else 'noreply@floodguard.com',
-            to=[recipient_email]
+        response = requests.post(
+            'https://api.resend.com/emails',
+            json={'from': sender, 'to': [recipient], 'subject': subject, 'html': html, 'text': plain},
+            headers=headers,
+            timeout=(min(timeout, 3), timeout),
+            allow_redirects=False,
         )
-        email.attach_alternative(html_content, "text/html")
-        
-        # Send
-        email.send(fail_silently=False)
-        logger.info("Email alert sent to %s: %s", recipient_email, subject)
-        return True
-        
-    except Exception as e:
-        logger.error("Failed to send email to %s: %s", recipient_email, str(e), exc_info=True)
+    except requests.ConnectTimeout:
+        return 'unavailable'
+    except requests.RequestException:
+        return 'ambiguous'
+    if response.status_code in _RESEND_REJECTIONS:
+        return 'rejected'
+    if 200 <= response.status_code < 300:
+        try:
+            result = response.json()
+        except ValueError:
+            return 'ambiguous'
+        if isinstance(result, dict) and isinstance(result.get('id'), str) and result['id'].strip():
+            return 'accepted'
+    return 'ambiguous'
+
+
+def _send_smtp(sender, recipient, subject, html, plain, timeout):
+    backend = 'django.core.mail.backends.smtp.EmailBackend'
+    if getattr(settings, 'EMAIL_BACKEND', '') != backend:
+        logger.warning("FloodGuard SMTP delivery skipped: SMTP backend not enabled")
         return False
-
-
-def send_email_summary(recipient_email, zone_stats):
-    """
-    Send daily/weekly summary email with zone statuses.
-    """
-    subject = f"FloodGuard Daily Summary - {len(zone_stats)} zones monitored"
-    
-    context = {
-        'zone_stats': zone_stats,
-        'date': timezone.now().strftime('%Y-%m-%d'),
-    }
-    
     try:
-        html_content = render_to_string('emails/daily_summary.html', context)
-        text_content = strip_tags(html_content)
-        
-        email = EmailMultiAlternatives(
-            subject=subject,
-            body=text_content,
-            from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@floodguard.com'),
-            to=[recipient_email]
+        connection = get_connection(backend=backend, timeout=timeout, fail_silently=False)
+        msg = EmailMultiAlternatives(
+            subject=subject, body=plain, from_email=sender, to=[recipient], connection=connection,
         )
-        email.attach_alternative(html_content, "text/html")
-        email.send()
-        return True
-    except Exception as e:
-        logger.error("Failed to send summary email: %s", e)
+        msg.attach_alternative(html, 'text/html')
+        return msg.send(fail_silently=False) == 1
+    except Exception:
+        logger.warning("FloodGuard SMTP delivery not confirmed")
         return False
+
+
+def send_email_alert(recipient_email, subject, template, context, *, idempotency_key=None):
+    """True means one provider accepted the email, not confirmed delivery."""
+    transport = getattr(settings, 'FLOODGUARD_EMAIL_TRANSPORT', 'disabled')
+    if transport not in ('resend', 'smtp'):
+        return False
+    try:
+        timeout = max(1, min(float(getattr(settings, 'FLOODGUARD_EMAIL_TIMEOUT_SECONDS', 4)), 8))
+        sender = settings.DEFAULT_FROM_EMAIL
+        if not isinstance(sender, str) or not sender.strip():
+            return False
+        html = render_to_string(template, context)
+        plain = strip_tags(html)
+        if transport == 'smtp':
+            return _send_smtp(sender, recipient_email, subject, html, plain, timeout)
+        result = _send_resend(sender, recipient_email, subject, html, plain, timeout, idempotency_key)
+        if result == 'accepted':
+            return True
+        logger.warning("FloodGuard Resend acceptance not confirmed: %s", result)
+        if result in ('rejected', 'unavailable') and getattr(settings, 'FLOODGUARD_EMAIL_SMTP_FAILOVER', False):
+            return _send_smtp(sender, recipient_email, subject, html, plain, timeout)
+    except Exception:
+        logger.warning("FloodGuard email attempt not confirmed")
+    return False
+
+
+def send_email_summary(recipient_email, zone_stats, *, idempotency_key=None):
+    """Send a summary through the same safety-controlled transport as alerts."""
+    return send_email_alert(
+        recipient_email,
+        f"FloodGuard Daily Summary - {len(zone_stats)} zones monitored",
+        'emails/daily_summary.html',
+        {'zone_stats': zone_stats, 'date': timezone.now().strftime('%Y-%m-%d')},
+        idempotency_key=idempotency_key,
+    )

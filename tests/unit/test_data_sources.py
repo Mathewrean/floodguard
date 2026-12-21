@@ -93,3 +93,67 @@ def test_data_sources_read_keys_from_django_settings(monkeypatch, settings):
     settings.OPENWEATHER_API_KEY = 'settings-loaded-key'
 
     assert OpenWeatherSource().is_configured() is True
+
+
+def _stub_open_meteo(monkeypatch, *, omit_hour=False):
+    from datetime import UTC, datetime, timedelta
+    from core.data_sources import open_meteo
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 20, 23, 30, tzinfo=UTC).astimezone(tz)
+
+    class Response:
+        def __init__(self, data):
+            self.data = data
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.data
+
+    midnight = datetime(2026, 12, 20)
+    hours = [(midnight + timedelta(hours=i)).isoformat(timespec='minutes') for i in range(72)]
+    dates = [(midnight.date() + timedelta(days=i)).isoformat() for i in range(-1, 7)]
+    calls = []
+    weather_values = list(range(72))
+    if omit_hour:
+        weather_values[31] = None
+
+    def get(url, *, params, timeout):
+        calls.append((url, params))
+        if url == open_meteo.FLOOD_URL:
+            return Response({'daily': {'time': dates, 'river_discharge': [999, *range(7)]}})
+        assert url == open_meteo.WEATHER_URL
+        return Response({'hourly': {'time': hours, 'precipitation': weather_values, 'rain': list(range(72))}})
+
+    monkeypatch.setattr(open_meteo, 'datetime', Clock)
+    monkeypatch.setattr(open_meteo.requests, 'get', get)
+    return open_meteo.OpenMeteoSource(), calls
+
+
+def test_open_meteo_selects_future_values_by_utc_timestamp(monkeypatch):
+    source, calls = _stub_open_meteo(monkeypatch)
+    result = source.fetch(-1.29, 36.82)
+
+    assert result['river_discharge_today'] == 0
+    assert result['river_discharge_24h'] == 1
+    assert result['river_discharge_48h'] == 2
+    assert result['river_discharge_7d_max'] == 6
+    assert result['precipitation_forecast_24h'] == list(range(24, 48))
+    assert result['rain_forecast_24h'] == list(range(24, 48))
+    assert result['weather_forecast_first_hour_utc'] == '2026-12-21T00:00:00+00:00'
+    assert calls[0][1]['daily'] == 'river_discharge' and 'hourly' not in calls[0][1]
+    assert calls[1][1]['hourly'] == 'precipitation,rain' and 'daily' not in calls[1][1]
+    assert all(params['timezone'] == 'GMT' for _, params in calls)
+
+
+def test_open_meteo_marks_missing_hour_unavailable_not_zero(monkeypatch):
+    source, _ = _stub_open_meteo(monkeypatch, omit_hour=True)
+    result = source.safe_fetch(-1.29, 36.82)
+
+    assert not result['available']
+    assert 'Incomplete Open-Meteo forecast' in result['error']
+    assert 'precipitation_forecast_24h' not in result

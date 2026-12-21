@@ -9,6 +9,7 @@ import redis
 import joblib
 from django.conf import settings
 import logging
+from datetime import timedelta
 from core.alerts.email import send_email_alert
 from core.data_sources.aggregator import build_risk_feature_vector
 from channels.layers import get_channel_layer
@@ -61,22 +62,13 @@ def fetch_flood_api(zone_id):
 
     try:
         features = build_risk_feature_vector(lat, lon, zone.name)
-        discharge = float(features.get('river_discharge') or 0)
-
         from core.analytics.scoring import calculate_risk_score
-        score = calculate_risk_score(zone.id)
-        if score >= zone.risk_threshold:
-            dispatch_alerts.delay(zone.id, score)
         source_count = int(features.get('sources_available', 0) or 0)
-        source_name = 'multi_source' if source_count > 1 else 'open_meteo'
-        FloodReading.objects.create(
-            location=Point(lon, lat, srid=4326),
-            water_level_metres=round(discharge / 100.0, 2),
-            risk_score=score,
-            source=source_name,
-            verified=source_count > 0,
-            metadata=features,
-        )
+        if not source_count:
+            logger.warning("No weather data for zone %s; retaining last risk score", zone.id)
+            return
+        score = calculate_risk_score(zone.id)
+        # Modeled discharge is not a measured water level. Store the zone index only.
         zone.risk_score = score
         zone.save(update_fields=['risk_score', 'updated_at'])
 
@@ -220,69 +212,8 @@ def run_risk_scoring(reading_id):
             from core.analytics.scoring import calculate_risk_score
             risk_score = calculate_risk_score(zone.id)
         else:
-            import datetime
-
-            import joblib
-            import numpy as np
-
-            from django.conf import settings
-
-            two_hours_ago = timezone.now() - datetime.timedelta(hours=2)
-            latest_reading = FloodReading.objects.filter(
-                location__coveredby=zone.polygon,
-                timestamp__gte=two_hours_ago,
-            ).order_by('-timestamp').first() or reading
-
-            current_water_level = latest_reading.water_level_metres
-
-            centroid = zone.polygon.centroid
-            lat, lon = centroid.y, centroid.x
-            api_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&hourly=river_discharge&past_days=0&forecast_days=7"
-            try:
-                response = requests.get(api_url, timeout=10)
-                response.raise_for_status()
-                data = response.json()
-                hourly_discharge = data['hourly']['river_discharge']
-                forecast_24h = hourly_discharge[24] if len(hourly_discharge) > 24 else None
-                forecast_48h = hourly_discharge[48] if len(hourly_discharge) > 48 else None
-            except (requests.RequestException, KeyError, IndexError):
-                forecast_24h = current_water_level
-                forecast_48h = current_water_level
-
-            ninety_six_hours_ago = timezone.now() - datetime.timedelta(hours=96)
-            recent_readings = FloodReading.objects.filter(
-                location__coveredby=zone.polygon,
-                timestamp__gte=ninety_six_hours_ago,
-            ).order_by('-timestamp')[:96]
-
-            if len(recent_readings) >= 10:
-                rolling_24h_mean = np.mean([r.water_level_metres for r in recent_readings[:24]]) if len(recent_readings) >= 24 else current_water_level
-                data_confidence = 'high'
-            else:
-                rolling_24h_mean = current_water_level
-                data_confidence = 'low'
-
-            try:
-                model = get_flood_model()
-            except (FileNotFoundError, Exception):
-                raise RuntimeError('ML model not available')
-
-            now = timezone.now()
-            features = [
-                current_water_level,
-                rolling_24h_mean,
-                forecast_24h or current_water_level,
-                forecast_48h or current_water_level,
-                now.hour,
-                now.weekday(),
-            ]
-
-            raw_score = model.predict([features])[0]
-            if data_confidence == 'low':
-                raw_score *= 0.75
-            risk_score = max(0.0, min(1.0, raw_score))
-            if risk_score >= zone.risk_threshold:
-                dispatch_alerts.delay(zone.id, risk_score)
+            logger.warning("Skipping legacy ML scoring: validated feature data missing")
+            return
 
         # The task keeps the specific reading in sync with the final score.
         reading.risk_score = risk_score
@@ -372,9 +303,10 @@ def dispatch_alerts(zone_id, risk_score):
     Sends SMS (primary) and Email (fallback) to authority users.
     Also consumes pending alerts from Redis queue.
     """
-    # Consume pending alerts from Redis queue
-    _consume_pending_alerts()
-
+    if not (getattr(settings, 'FLOODGUARD_AUTOMATIC_ALERTS_ENABLED', False)
+            and getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False)):
+        logger.info("Automatic flood notifications disabled")
+        return []
     try:
         zone = AlertZone.objects.get(id=zone_id)
     except AlertZone.DoesNotExist:
@@ -382,7 +314,7 @@ def dispatch_alerts(zone_id, risk_score):
         return
 
     # Check for manual alert override - if active, do not dispatch alerts
-    if zone.is_override_active:
+    if not zone.is_active or zone.is_override_active or risk_score < zone.risk_threshold:
         logger.info(f"Alert dispatch skipped for zone {zone.name} due to active manual override")
         return
 
@@ -390,11 +322,16 @@ def dispatch_alerts(zone_id, risk_score):
     from core.alerts.messages import build_alert_message
     message, severity_label = build_alert_message(zone, risk_score)
 
-    # Get users within the zone (authority team)
+    # Only contact active, opted-in profiles with recent coordinates in the zone.
+    from django.db.models import Q
     authority_users = User.objects.filter(
-        groups__name='EmergencyTeam',
-        is_active=True
-    ).prefetch_related('profile').distinct()
+        is_active=True,
+        profile__sms_enabled=True,
+        profile__location__coveredby=zone.polygon,
+        profile__location_updated_at__gte=timezone.now() - timedelta(hours=24),
+    ).filter(
+        Q(groups__name='EmergencyTeam') | Q(profile__phone_verified=True)
+    ).select_related('profile').distinct()
 
     alert_logs_created = []
     
@@ -418,11 +355,13 @@ def dispatch_alerts(zone_id, risk_score):
         provider_message_id = None
         
         # Try SMS first if phone number available and SMS enabled
-        if profile.phone_number and profile.sms_enabled:
+        if profile.phone_number and profile.phone_verified and profile.sms_enabled:
             delivery_success, provider_message_id = _send_sms_alert(user, zone, message, redis_key)
         
-        # Fallback to email if SMS failed or not available
+        channel = 'SMS' if profile.phone_number and profile.phone_verified and profile.sms_enabled else 'Email'
+        # Fallback to email if SMS failed or not available.
         if not delivery_success and user.email:
+            channel = 'Email'
             delivery_success = _send_email_alert_fallback(user, zone, message, severity_label)
             # Email doesn't have provider message ID like SMS
             provider_message_id = None
@@ -431,13 +370,15 @@ def dispatch_alerts(zone_id, risk_score):
         alert_log = AlertLog.objects.create(
             alert_zone=zone,
             message=message,
-            channel='SMS' if delivery_success and profile.phone_number else 'Email',
+            channel=channel,
             recipient_count=1,
             triggered_at=timezone.now(),
             delivery_status='sent' if delivery_success else 'failed',
             provider_message_id=provider_message_id,
         )
         alert_logs_created.append(alert_log)
+        if delivery_success and client:
+            client.setex(redis_key, 6 * 60 * 60, 1)
     
     logger.info(f"Alert dispatch completed for zone {zone.name} with risk score {risk_score}. Sent to {len(alert_logs_created)} recipients")
 
@@ -458,6 +399,8 @@ def dispatch_alerts(zone_id, risk_score):
 
 def _send_sms_alert(user, zone, message, redis_key):
     """Send SMS via Africa's Talking API. Returns (success: bool, provider_message_id: str)"""
+    if not getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False):
+        return False, None
     try:
         if not getattr(settings, 'SMS_ENABLED', True):
             logger.info("SMS delivery disabled; skipping SMS to %s", user.username)
@@ -469,7 +412,15 @@ def _send_sms_alert(user, zone, message, redis_key):
         profile = user.profile
         
         # Africa's Talking API endpoint
-        sms_endpoint = "https://api.africastalking.com/version1/messaging"
+        sandbox = getattr(settings, 'FLOODGUARD_SMS_SANDBOX', True)
+        if sandbox and settings.AFRICASTALKING_USERNAME != 'sandbox':
+            return False, None
+        if not sandbox and settings.AFRICASTALKING_USERNAME == 'sandbox':
+            return False, None
+        sms_endpoint = (
+            "https://api.sandbox.africastalking.com/version1/messaging"
+            if sandbox else "https://api.africastalking.com/version1/messaging"
+        )
         
         payload = {
             'username': settings.AFRICASTALKING_USERNAME,
@@ -484,21 +435,21 @@ def _send_sms_alert(user, zone, message, redis_key):
         response = requests.post(sms_endpoint, data=payload, headers=headers, timeout=10)
         response.raise_for_status()
         
-        # Parse response
-        try:
-            result = response.json()
-            provider_message_id = result.get('SMSMessageData', {}).get('Recipients', [{}])[0].get('messageId', '')
-        except Exception:
-            zone_ref = f"report_{zone.id}" if zone else f"report_alert"
-            provider_message_id = f"msg_{zone_ref}_{user.id}_{int(timezone.now().timestamp())}"
-        
+        recipients = response.json().get('SMSMessageData', {}).get('Recipients', [])
+        if not recipients:
+            return False, None
+        recipient = recipients[0]
+        provider_message_id = recipient.get('messageId')
+        if not provider_message_id or str(recipient.get('statusCode')) not in {'100', '101', '102'}:
+            return False, None
+
         # Set Redis deduplication key (6 hours)
         client = get_redis_client()
         if client:
             client.setex(redis_key, 6 * 60 * 60, 1)
         
         zone_name = zone.name if zone else getattr(zone, 'name', 'alert')
-        logger.info(f"SMS sent to {profile.phone_number} for {zone_name}")
+        logger.info("SMS accepted by provider for %s", zone_name)
         return True, provider_message_id
         
     except Exception as e:
@@ -508,6 +459,8 @@ def _send_sms_alert(user, zone, message, redis_key):
 
 def _send_email_alert_fallback(user, zone, message, severity_label):
     """Send email alert as fallback when SMS fails or not available."""
+    if not getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False):
+        return False
     zone_name = zone.name if zone else 'Incident Report'
     try:
         success = send_email_alert(
@@ -616,60 +569,42 @@ def dispatch_manual_alert(zone_id, user_ids, channels, message):
 
 @shared_task
 def generate_7day_forecasts():
-    """
-    Generate 7-day flood predictions for all alert zones.
-    Uses Open-Meteo river discharge forecast data.
-    """
+    """Store a daily, uncalibrated river-discharge risk index for active zones."""
+    from core.data_sources.forecast import ForecastUnavailable, daily_discharge
     from core.models import FloodPrediction
-    import datetime
+    from django.db import transaction
 
-    zones = AlertZone.objects.all()
-    predictions_created = 0
-
-    for zone in zones:
+    written = 0
+    for zone in AlertZone.objects.filter(is_active=True):
         centroid = zone.polygon.centroid
-        lat, lon = centroid.y, centroid.x
-
         try:
-            api_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=river_discharge&past_days=0&forecast_days=7"
-            response = requests.get(api_url, timeout=15)
-            response.raise_for_status()
-            data = response.json()
-            daily_dates = data['daily']['time']
-            daily_discharges = data['daily']['river_discharge']
+            discharges = daily_discharge(centroid.y, centroid.x)
+        except ForecastUnavailable:
+            logger.warning("Daily river forecast unavailable for zone %s", zone.id)
+            continue
 
-            for i, (date_str, discharge) in enumerate(zip(daily_dates, daily_discharges)):
-                target_date = datetime.date.fromisoformat(date_str)
-                if discharge is None:
-                    discharge = 0
-
-                risk_score = calculate_discharge_risk(discharge)
-                water_level = round(discharge / 100.0, 2) if discharge else 0
-
-                prediction, created = FloodPrediction.objects.update_or_create(
+        now = timezone.now()
+        with transaction.atomic():
+            for day, discharge in discharges.items():
+                if day < now.date() or discharge is None:
+                    continue
+                FloodPrediction.objects.update_or_create(
                     zone=zone,
-                    target_date=target_date,
+                    target_date=day,
                     defaults={
-                        'risk_score': risk_score,
-                        'water_level_metres': water_level,
-                        'river_discharge_m3s': round(discharge, 2),
-                        'confidence': 0.85,
+                        'risk_score': calculate_discharge_risk(discharge),
+                        'water_level_metres': None,
+                        'river_discharge_m3s': discharge,
+                        'confidence': 0.0,
                         'metadata': {
-                            'source': 'open_meteo_forecast',
-                            'discharge_raw': discharge,
-                            'lat': lat,
-                            'lon': lon,
-                        }
-                    }
+                            'source': 'open_meteo_flood',
+                            'method': 'uncalibrated_discharge_index',
+                            'fetched_at': now.isoformat(),
+                        },
+                    },
                 )
-                if created:
-                    predictions_created += 1
-
-        except Exception as e:
-            logger.error(f"Failed to generate forecasts for zone {zone.name}: {str(e)}")
-
-    logger.info(f"Generated {predictions_created} new 7-day predictions")
-    return predictions_created
+                written += 1
+    return written
 
 
 def calculate_discharge_risk(discharge):
@@ -786,79 +721,31 @@ def update_h3_risk_scores():
 
 @shared_task
 def update_forecast_cache():
-    """
-    Pre-compute 48h forecasts for the top 50 highest-risk H3 cells.
-    Caches each forecast at key: forecast:{h3_index}:{horizon} (TTL: 300s / 5 minutes)
-    """
-    from core.risk_engine import predict_risk_timeline
-    from core.h3_risk import get_risk_for_h3_cell
+    """Cache the same validated timeline used by the on-demand endpoint."""
+    import h3
+    from django.core.cache import cache
     from core.cache_keys import cache_key
+    from core.data_sources.forecast import ForecastUnavailable, cell_timeline
+    from core.h3_risk import get_risk_for_h3_cell, _get_risk_level_label
+    from core.models import H3Cell
 
-    # Get top 50 highest-risk H3 cells
     cells = H3Cell.objects.order_by('-current_risk_score')[:50]
     cached_count = 0
-
     for cell in cells:
         current_risk = get_risk_for_h3_cell(cell.h3_index) or 0.0
-
-        # Fetch hourly forecast data for this cell
         try:
-            import h3
             lat, lon = h3.cell_to_latlng(cell.h3_index)
+            timeline = cell_timeline(lat, lon, current_risk)
+        except (ForecastUnavailable, ValueError):
+            logger.warning("Cell forecast unavailable for %s", cell.h3_index)
+            continue
 
-            import requests as req
-            resp = req.get(
-                'https://flood-api.open-meteo.com/v1/flood',
-                params={
-                    'latitude': lat,
-                    'longitude': lon,
-                    'hourly': 'precipitation,rain,river_discharge,soil_moisture_0_to_7cm',
-                    'past_days': 0,
-                    'forecast_days': 2,
-                },
-                timeout=10,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            hourly = data.get('hourly', {})
-            precip_list = hourly.get('precipitation', [])
-            discharge_list = hourly.get('river_discharge', [])
-            soil_list = hourly.get('soil_moisture_0_to_7cm', [])
-
-            hourly_data = []
-            for i in range(48):
-                hourly_data.append({
-                    'precipitation_mm': float(precip_list[i]) if i < len(precip_list) else 0,
-                    'rain_mm': float(precip_list[i]) if i < len(precip_list) else 0,
-                    'river_discharge': float(discharge_list[i]) if i < len(discharge_list) else current_risk * 50,
-                    'soil_moisture': float(soil_list[i]) if i < len(soil_list) else 0.5,
-                    'current_discharge': float(discharge_list[0]) if discharge_list else 1.0,
-                })
-        except Exception as e:
-            logger.warning(f"Failed to fetch forecast for cell {cell.h3_index}: {e}")
-            hourly_data = []
-            for i in range(48):
-                hourly_data.append({
-                    'precipitation_mm': 0,
-                    'rain_mm': 0,
-                    'river_discharge': current_risk * 50,
-                    'soil_moisture': 0.5,
-                    'current_discharge': current_risk * 50,
-                })
-
-        timeline = predict_risk_timeline(hourly_data, current_risk)
-
-        # Cache at forecast:{h3_index}:{horizon} for each horizon
-        for horizon in [0, 6, 12, 24, 48]:
-            fc_key = cache_key('forecast', cell.h3_index, horizon)
-            cache.set(fc_key, {
-                'h3_index': cell.h3_index,
-                'current_risk_score': current_risk,
-                'forecast_horizon_hours': horizon,
-                'timeline': timeline,
-                'score_at_horizon': timeline[min(horizon, 47)]['predicted_score'] if timeline else current_risk,
-            }, 300)  # TTL: 5 minutes
-            cached_count += 1
-
-    logger.info(f"Cached {cached_count} forecast entries for {cells.count()} cells")
-    return {'cells_cached': cells.count(), 'entries_cached': cached_count}
+        cache.set(cache_key('timeline-v2', cell.h3_index), {
+            'h3_index': cell.h3_index,
+            'current_risk_score': round(current_risk, 3),
+            'current_risk_level': _get_risk_level_label(current_risk),
+            'forecast_status': 'experimental',
+            'timeline': timeline,
+        }, 300)
+        cached_count += 1
+    return {'cells_cached': cached_count, 'entries_cached': cached_count}

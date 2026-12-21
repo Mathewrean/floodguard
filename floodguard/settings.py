@@ -131,6 +131,13 @@ CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = 'UTC'
+# Keep experimental scores from dispatching real automatic notifications by default.
+FLOODGUARD_EXTERNAL_ALERTS_ENABLED = project_config(
+    'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', default=False, cast=bool,
+)
+FLOODGUARD_AUTOMATIC_ALERTS_ENABLED = project_config(
+    'FLOODGUARD_AUTOMATIC_ALERTS_ENABLED', default=False, cast=bool,
+)
 CELERY_BEAT_SCHEDULE = {
     'fetch-flood-api': {
         'task': 'core.tasks.fetch_flood_data',
@@ -339,6 +346,14 @@ WEATHERAPI_KEY = project_config('WEATHERAPI_KEY', default='')
 NASA_EARTHDATA_TOKEN = project_config('NASA_EARTHDATA_TOKEN', default='')
 GEE_SERVICE_ACCOUNT_KEY_PATH = project_config('GEE_SERVICE_ACCOUNT_KEY_PATH', default='')
 GROQ_API_KEY = project_config('GROQ_API_KEY', default='')
+GEMINI_API_KEY = project_config('GEMINI_API_KEY', default='')
+GEMINI_ADVISORY_MODEL = project_config('GEMINI_ADVISORY_MODEL', default='')
+GROQ_ADVISORY_MODEL = project_config('GROQ_ADVISORY_MODEL', default='')
+FLOODGUARD_AI_ADVISORY_ENABLED = project_config(
+    'FLOODGUARD_AI_ADVISORY_ENABLED', default=False, cast=bool,
+)
+FLOODGUARD_SMS_SANDBOX = project_config('FLOODGUARD_SMS_SANDBOX', default=True, cast=bool)
+
 
 # Alert delivery settings
 AFRICASTALKING_USERNAME = project_config('AFRICASTALKING_USERNAME', default='')
@@ -352,6 +367,11 @@ EMAIL_HOST_USER = project_config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = project_config('EMAIL_HOST_PASSWORD', default='')
 EMAIL_USE_TLS = project_config('EMAIL_USE_TLS', default=False, cast=bool)
 DEFAULT_FROM_EMAIL = project_config('DEFAULT_FROM_EMAIL', default='FloodGuard <noreply@floodguard.com>')
+FLOODGUARD_EMAIL_TRANSPORT = project_config('FLOODGUARD_EMAIL_TRANSPORT', default='disabled')
+RESEND_API_KEY = project_config('RESEND_API_KEY', default='')
+FLOODGUARD_EMAIL_SMTP_FAILOVER = project_config('FLOODGUARD_EMAIL_SMTP_FAILOVER', default=False, cast=bool)
+FLOODGUARD_EMAIL_TIMEOUT_SECONDS = project_config('FLOODGUARD_EMAIL_TIMEOUT_SECONDS', default=4, cast=int)
+
 
 # Logging configuration
 LOGGING = {

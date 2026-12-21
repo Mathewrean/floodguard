@@ -5,6 +5,7 @@ All weights are configurable via settings/environment variables.
 
 import logging
 from django.utils import timezone
+from django.conf import settings
 from core.models import FloodReading, AlertZone
 from .config import get_risk_weights, get_threshold_config
 
@@ -89,60 +90,14 @@ def calculate_risk_score(zone_or_features):
             latest_reading.metadata = features
         latest_reading.save(update_fields=['risk_score', 'metadata'])
 
-    if risk_score >= zone.risk_threshold:
-        # PostGIST spatial query: find users whose location falls within the zone polygon
-        from django.contrib.gis.geos import GEOSGeometry
-        from django.db import connection
-        from core.alerts.messages import build_alert_message
-
-        polygon_wkt = zone.polygon.hex
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT user_id FROM core_userprofile
-                WHERE location IS NOT NULL AND ST_Contains(
-                    ST_GeomFromText(%s, 4326),
-                    location
-                )
-            """, [polygon_wkt])
-            matched_user_ids = [row[0] for row in cursor.fetchall()]
-
-        # Push matched user IDs to Redis list for alert dispatch
-        if matched_user_ids:
-            from core.tasks import get_redis_client, _send_sms_alert, _send_email_alert_fallback
-            from django.contrib.auth.models import User
-            from django.utils import timezone
-
-            client = get_redis_client()
-            if client:
-                import json as json_module
-                alert_data = {
-                    'zone_id': zone.id,
-                    'user_ids': matched_user_ids,
-                    'risk_score': risk_score,
-                    'timestamp': timezone.now().isoformat(),
-                }
-                client.lpush('alerts:pending', json_module.dumps(alert_data))
-
-            # Send immediate alert dispatch with deduplication
-            message, severity_label = build_alert_message(zone, risk_score)
-            for user_id in matched_user_ids:
-                redis_key = f"alert:dedup:{user_id}:{zone.id}"
-                if client and client.exists(redis_key):
-                    continue
-
-                try:
-                    user = User.objects.select_related('profile').get(id=user_id, is_active=True)
-                    profile = user.profile
-                    if profile.phone_number and profile.sms_enabled:
-                        _send_sms_alert(user, zone, message, redis_key)
-                    elif user.email:
-                        _send_email_alert_fallback(user, zone, message, severity_label)
-
-                    if client:
-                        client.setex(redis_key, 6 * 60 * 60, 1)
-                except Exception as e:
-                    logger.warning(f"Failed to alert user {user_id}: {e}")
-
+    if (
+        getattr(settings, 'FLOODGUARD_AUTOMATIC_ALERTS_ENABLED', False)
+        and getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False)
+        and features.get('sources_available', 0)
+        and zone.is_active
+        and not zone.is_override_active
+        and risk_score >= zone.risk_threshold
+    ):
         from core.tasks import dispatch_alerts
         dispatch_alerts.delay(zone_id, risk_score)
 

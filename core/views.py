@@ -147,38 +147,38 @@ class AlertZoneViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Forbidden: EmergencyTeam or admin privileges required'},
                           status=status.HTTP_403_FORBIDDEN)
 
-        # Parse request data
+        # Default to a dry run; live sends require explicit operator opt-in.
         channels = request.data.get('channels', ['sms'])
         test_message = request.data.get('test_message', '')
-        test_mode = request.data.get('test_mode', False)
+        test_mode = request.data.get('test_mode', True)
+        if not isinstance(test_mode, bool):
+            return Response({'error': 'test_mode must be a boolean'}, status=400)
 
-        # Validate channels
-        valid_channels = ['sms', 'email']
-        if not isinstance(channels, list):
-            channels = [channels]
-        channels = [c for c in channels if c in valid_channels]
+        valid_channels = {'sms', 'email'}
+        if not isinstance(channels, list) or not channels or any(
+            not isinstance(channel, str) or channel not in valid_channels for channel in channels
+        ):
+            return Response({'error': 'Select SMS, email, or both'}, status=400)
+        if not isinstance(test_message, str) or len(test_message) > 1000:
+            return Response({'error': 'Message must be text of at most 1000 characters'}, status=400)
+        if not zone.is_active:
+            return Response({'error': 'Zone is inactive'}, status=409)
+        if not test_mode and not getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False):
+            return Response({'error': 'External alert delivery is disabled'}, status=409)
 
-        if not channels:
-            return Response({'error': 'At least one valid channel required (sms, email)'},
-                          status=status.HTTP_400_BAD_REQUEST)
-
-        # Collect users in this zone
-        from django.contrib.gis.geos import GEOSGeometry
-        zone_polygon = zone.polygon
-
-        # Find users with profiles having phone/email and within the zone
-        from core.models import UserProfile
+        # Only target opted-in, verified users with a recent position in this zone.
         profiles = UserProfile.objects.filter(
             user__is_active=True,
-            sms_enabled=True
+            sms_enabled=True,
+            phone_verified=True,
+            location__coveredby=zone.polygon,
+            location_updated_at__gte=timezone.now() - timedelta(hours=24),
         ).select_related('user')
-
-        # Profiles do not currently store live location. In production this should
-        # target explicit zone subscriptions or recent device presence.
-        target_users = []
-        for profile in profiles:
-            if profile.phone_verified:
-                target_users.append(profile.user)
+        target_users = [
+            profile.user for profile in profiles
+            if ('sms' in channels and profile.phone_number)
+            or ('email' in channels and profile.user.email)
+        ]
 
         # Build alert message
         message = test_message if test_message else (
@@ -194,7 +194,7 @@ class AlertZoneViewSet(viewsets.ModelViewSet):
                 'channels': channels,
                 'target_user_count': len(target_users),
                 'message': message,
-                'note': 'Test mode - no messages actually sent. Set test_mode=false to dispatch.'
+                'note': 'Test mode - no messages actually sent. Live delivery also requires an enabled notification configuration.'
             })
 
         # Trigger actual alert dispatch using existing task
@@ -589,101 +589,44 @@ def _selected_analysis_location(request, zones, latest_reading):
 @permission_classes([permissions.AllowAny])
 @throttle_classes([AIAnalysisThrottle])
 def ai_flood_analysis(request):
-    import json
+    """Return an experimental, deterministic overview during all AI outages."""
+    from core.analytics.advisory import advisory_summary
 
-    zones = AlertZone.objects.all().order_by('-risk_score', 'name')
-    latest_reading = FloodReading.objects.order_by('-timestamp').first()
-    target = _selected_analysis_location(request, zones, latest_reading)
-
-    if isinstance(target, AlertZone):
-        region_name = target.name
-        centroid = target.centroid
-        lat, lon = centroid.y, centroid.x
-    elif isinstance(target, FloodReading) and target.location:
-        region_name = 'latest-reading'
-        lat, lon = target.location.y, target.location.x
-    else:
-        default_bounds = getattr(settings, 'DEFAULT_GEO_BOUNDS', [33.0, -5.0, 42.0, 5.0])
-        region_name = 'default-region'
-        lat = (default_bounds[1] + default_bounds[3]) / 2
-        lon = (default_bounds[0] + default_bounds[2]) / 2
-
-    features = build_risk_feature_vector(lat, lon, region_name)
-    all_data = features.get('sources', {}) if isinstance(features, dict) else {}
-    source_lines = _format_source_context(all_data)
-    feature_lines = _describe_features(features)
-
-    prompt = f"""You are FloodGuard AI analysing flood risk for {region_name}.
-
-Top monitored zones:
-{chr(10).join([f'- {zone.name}: {round((zone.risk_score or 0) * 100, 1)}%' for zone in zones[:5]]) or '- none'}
-
-Location coordinates: {lat}, {lon}
-
-Combined feature vector:
-{chr(10).join(feature_lines)}
-
-Source data details:
-{chr(10).join(f'- {line}' for line in source_lines)}
-
-Based on these multi-source weather, hydrology, and satellite intelligence inputs, respond ONLY with valid JSON:
-{{
-  "overall_risk": "LOW|MODERATE|HIGH|CRITICAL",
-  "summary": "2-3 sentence situation overview",
-  "highest_risk_zone": "zone name",
-  "immediate_actions": ["action1", "action2", "action3"],
-  "24h_outlook": "one sentence forecast",
-  "safe_zones": ["zone1", "zone2"]
-}}"""
-
-    analysis = None
-    source = 'fallback'
-    metadata = features.copy() if isinstance(features, dict) else {}
-
-    try:
-        api_key = getattr(settings, 'GROQ_API_KEY', '')
-        if not api_key or Groq is None:
-            raise ValueError('GROQ_API_KEY missing or groq package unavailable')
-
-        client = Groq(api_key=api_key)
-        response = client.chat.completions.create(
-            model='llama-3.1-8b-instant',
-            messages=[{'role': 'user', 'content': prompt}],
-            max_tokens=1024,
-            temperature=0.3,
-        )
-        content = response.choices[0].message.content.strip()
-        start = content.find('{')
-        end = content.rfind('}')
-        if start != -1 and end != -1 and end > start:
-            content = content[start:end + 1]
-        analysis = json.loads(content)
-        source = 'groq'
-    except Exception as exc:
-        logger.warning('Groq analysis failed: %s', exc)
-        high = [zone.name for zone in zones if (zone.risk_score or 0) > 0.70]
-        moderate = [zone.name for zone in zones if 0.40 < (zone.risk_score or 0) <= 0.70]
-        safe = [zone.name for zone in zones if (zone.risk_score or 0) <= 0.40]
-        level = 'CRITICAL' if len(high) > 3 else 'HIGH' if high else 'MODERATE' if moderate else 'LOW'
-        analysis = {
-            'overall_risk': level,
-            'summary': f'{len(high)} high-risk zones. {len(moderate)} moderate. {len(safe)} safe.',
-            'highest_risk_zone': high[0] if high else moderate[0] if moderate else 'None',
-            'immediate_actions': [f'Monitor {zone_name}' for zone_name in high[:3]] or ['Routine monitoring'],
-            '24h_outlook': 'Stable based on current readings.',
-            'safe_zones': safe[:3],
-        }
-
-    filtered = _filter_ai_analysis(analysis, request.user)
+    fresh_after = timezone.now() - timedelta(hours=1)
+    zones = AlertZone.objects.filter(is_active=True).order_by('-risk_score', 'name')
+    target = _selected_analysis_location(request, zones, None)
+    fresh = [zone for zone in zones if zone.updated_at >= fresh_after]
+    counts = {'LOW': 0, 'MODERATE': 0, 'HIGH': 0, 'CRITICAL': 0}
+    for zone in fresh:
+        score = zone.risk_score
+        label = 'CRITICAL' if score >= .85 else 'HIGH' if score >= .70 else 'MODERATE' if score >= .40 else 'LOW'
+        counts[label] += 1
+    level = next((label for label in reversed(counts) if counts[label]), 'UNKNOWN')
+    summary = (
+        f"{len(fresh)} recently updated zones. " +
+        ", ".join(f"{label.lower()}: {count}" for label, count in counts.items()) +
+        ". These experimental scores do not establish that any area is safe."
+        if fresh else "Current risk data are unavailable. This does not mean flood risk is low."
+    )
+    analysis = {
+        'overall_risk': level,
+        'summary': summary,
+        'highest_risk_zone': fresh[0].name if fresh else None,
+        'immediate_actions': [],
+        '24h_outlook': 'See the experimental map outlook when data are available.',
+        'safe_zones': [],
+    }
+    extra, source = (None, 'local')
+    if fresh and getattr(request.user, 'is_superuser', False):
+        extra, source = advisory_summary(counts)
     payload = {
         'success': True,
-        'analysis': filtered,
-        'source': source,
-        'target': region_name,
+        'analysis': _filter_ai_analysis(analysis, request.user),
+        'source': 'local',
+        'target': getattr(target, 'name', None),
     }
-    if getattr(request.user, 'is_authenticated', False) and request.user.is_superuser:
-        payload['data_confidence'] = metadata.get('data_confidence', 'unknown')
-        payload['source_metadata'] = all_data
+    if extra:
+        payload['operator_advisory'] = {'text': extra, 'source': source, 'unverified': True}
     return Response(payload)
 
 
@@ -2057,7 +2000,7 @@ def api_h3_cell_timeline(request, h3_index):
     GET /api/v1/h3-cells/{h3_index}/timeline/
     Returns the full 48-hour prediction array for a single H3 cell.
     """
-    from core.risk_engine import predict_risk_timeline
+    from core.data_sources.forecast import ForecastUnavailable, cell_timeline
     from core.h3_risk import get_risk_for_h3_cell, _get_risk_level_label
     from core.cache_keys import cache_key
     from django.core.cache import cache
@@ -2073,64 +2016,28 @@ def api_h3_cell_timeline(request, h3_index):
         return Response({'error': 'Invalid H3 index'}, status=status.HTTP_400_BAD_REQUEST)
 
     # Cache key for 5 minutes
-    cache_key_str = cache_key('timeline', h3_index)
+    cache_key_str = cache_key('timeline-v2', h3_index)
     cached = cache.get(cache_key_str)
     if cached is not None:
         return Response(cached)
 
     current_risk = get_risk_for_h3_cell(h3_index) or 0.0
 
-    # Build 48-hour hourly data from Open-Meteo forecast
     try:
-        import requests as req
         lat, lon = h3.cell_to_latlng(h3_index)
-        resp = req.get(
-            'https://flood-api.open-meteo.com/v1/flood',
-            params={
-                'latitude': lat,
-                'longitude': lon,
-                'hourly': 'precipitation,rain,river_discharge,soil_moisture_0_to_7cm',
-                'past_days': 0,
-                'forecast_days': 2,
-            },
-            timeout=10,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        hourly = data.get('hourly', {})
-        precip_list = hourly.get('precipitation', [])
-        rain_list = hourly.get('rain', [])
-        discharge_list = hourly.get('river_discharge', [])
-        soil_moisture_list = hourly.get('soil_moisture_0_to_7cm', [])
-
-        hourly_data = []
-        for i in range(48):
-            hourly_data.append({
-                'precipitation_mm': float(precip_list[i]) if i < len(precip_list) else 0,
-                'rain_mm': float(rain_list[i]) if i < len(rain_list) else 0,
-                'river_discharge': float(discharge_list[i]) if i < len(discharge_list) else 0,
-                'soil_moisture': float(soil_moisture_list[i]) if i < len(soil_moisture_list) else 0.5,
-                'current_discharge': float(discharge_list[0]) if discharge_list else 1.0,
-            })
-    except Exception as e:
-        logger.warning(f"Failed to fetch hourly forecast for H3 cell {h3_index}: {e}")
-        # Fallback: generate synthetic data based on current risk
-        hourly_data = []
-        for i in range(48):
-            hourly_data.append({
-                'precipitation_mm': 0,
-                'rain_mm': 0,
-                'river_discharge': current_risk * 50,
-                'soil_moisture': 0.5,
-                'current_discharge': current_risk * 50,
-            })
-
-    timeline = predict_risk_timeline(hourly_data, current_risk)
+        timeline = cell_timeline(lat, lon, current_risk)
+    except ForecastUnavailable:
+        return Response({
+            'h3_index': h3_index,
+            'forecast_status': 'unavailable',
+            'timeline': [],
+        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     response_data = {
         'h3_index': h3_index,
         'current_risk_score': round(current_risk, 3),
         'current_risk_level': _get_risk_level_label(current_risk),
+        'forecast_status': 'experimental',
         'timeline': timeline,
     }
 

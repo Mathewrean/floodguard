@@ -264,7 +264,7 @@ def predict_risk_timeline(hourly_data: List[dict], base_score: float) -> List[di
     """
     timeline = []
     current_score = base_score
-    max_consecutive_high_precip = 0
+    moderate_streak = 0
     consecutive_count = 0
     soil_saturated_at = None
 
@@ -282,21 +282,21 @@ def predict_risk_timeline(hourly_data: List[dict], base_score: float) -> List[di
         escalation_trigger = None
         escalated_score = current_score
 
+        moderate_streak = moderate_streak + 1 if precip > 10.0 else 0
+
         # Rule 1: 3 consecutive hours > 20 mm/hr -> escalate 2 tiers
         if precip > 20.0:
             consecutive_count += 1
-            if consecutive_count >= 3:
+            if consecutive_count == 3:
                 escalated_score = _escalate_risk_level(current_score, tiers=2)
                 escalation_trigger = '3_consecutive_hours_over_20mm'
         else:
             consecutive_count = 0
 
         # Rule 2: 3 consecutive hours > 10 mm/hr -> escalate 1 tier
-        if not escalation_trigger and precip > 10.0:
-            max_consecutive_high_precip = max(max_consecutive_high_precip, consecutive_count)
-            if consecutive_count >= 3:
-                escalated_score = _escalate_risk_level(current_score, tiers=1)
-                escalation_trigger = '3_consecutive_hours_over_10mm'
+        if not escalation_trigger and moderate_streak == 3:
+            escalated_score = _escalate_risk_level(current_score, tiers=1)
+            escalation_trigger = '3_consecutive_hours_over_10mm'
 
         # Rule 3: soil moisture > 0.85 AND precip > 5 mm/hr -> escalate 1 tier
         if not escalation_trigger and soil_moisture > 0.85 and precip > 5.0:
@@ -305,7 +305,7 @@ def predict_risk_timeline(hourly_data: List[dict], base_score: float) -> List[di
             soil_saturated_at = hour
 
         # Rule 4: river discharge 24h > 1.5x current -> escalate 1 tier
-        if not escalation_trigger and hour >= 24:
+        if not escalation_trigger and hour == 24:
             hour24_data = hourly_data[24] if len(hourly_data) > 24 else data
             discharge_24h = float(hour24_data.get('river_discharge', river_discharge) or 0)
             if current_discharge > 0 and discharge_24h > 1.5 * current_discharge:

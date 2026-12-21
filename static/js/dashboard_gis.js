@@ -348,7 +348,7 @@ async function showTimelinePopup(h3Index) {
         if (!timeline.length) return;
 
         // Simple bar chart using ASCII/dots
-        const maxScore = Math.max(...timeline.map(t => t.predicted_score));
+        const maxScore = Math.max(0.001, ...timeline.map(t => t.predicted_score));
         const chartHeight = 120;
         const barWidth = 6;
         const gap = 2;
@@ -367,7 +367,8 @@ async function showTimelinePopup(h3Index) {
         const container = document.createElement('div');
         container.style.maxWidth = '500px';
         container.innerHTML = `
-            <strong>48h Risk Timeline</strong><br>
+            <strong>48h Experimental Risk Outlook</strong><br>
+            <small>Not an official warning. River discharge is a daily mean.</small>
             <div style="margin-top:8px">
                 <div style="height:${chartHeight}px;vertical-align:bottom;background:rgba(0,0,0,0.05);padding:4px;border-radius:4px">
                     ${barsHtml}
@@ -388,6 +389,13 @@ async function showTimelinePopup(h3Index) {
         }
     } catch (e) {
         console.warn('Timeline fetch failed:', e);
+        const unavailable = document.createElement('div');
+        unavailable.textContent = 'Forecast unavailable. This does not mean flood risk is low.';
+        if (selectedCell && selectedCell.bindPopup) {
+            selectedCell.bindPopup(unavailable).openPopup();
+        } else {
+            L.popup().setContent(unavailable).setLatLng(gisMap.getCenter()).openOn(gisMap);
+        }
     }
 }
 

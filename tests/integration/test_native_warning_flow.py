@@ -1,0 +1,105 @@
+"""Native PostGIS integration tests; run with manage.py test and isolated settings."""
+from datetime import date, timedelta
+from unittest.mock import MagicMock, patch
+
+import h3
+from django.contrib.auth.models import Group, User
+from django.contrib.gis.geos import Point, Polygon
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from core.data_sources.forecast import ForecastUnavailable
+from core.models import AlertLog, AlertZone, FloodPrediction, UserProfile
+from core.tasks import dispatch_alerts, generate_7day_forecasts
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+    FLOODGUARD_EXTERNAL_ALERTS_ENABLED=False,
+    FLOODGUARD_AUTOMATIC_ALERTS_ENABLED=False,
+)
+class NativeWarningFlowTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.zone = AlertZone.objects.create(
+            name='Synthetic Pilot Zone', polygon=Polygon.from_bbox((34.8, -0.3, 35, -0.1)),
+            risk_threshold=0.7, risk_score=0.8, is_active=True,
+        )
+        authority = User.objects.create_user('pilot_operator')
+        authority.groups.add(Group.objects.get_or_create(name='EmergencyTeam')[0])
+        UserProfile.objects.update_or_create(user=authority, defaults={'role': 'emergency_responder'})
+        self.authority = authority
+        for name, location, age in [
+            ('inside', (34.9, -0.2), 1), ('outside', (36.0, -0.2), 1),
+            ('stale', (34.9, -0.2), 48),
+        ]:
+            user = User.objects.create_user(name, email=f'{name}@example.invalid')
+            UserProfile.objects.update_or_create(user=user, defaults={
+                'location': Point(*location, srid=4326),
+                'location_updated_at': timezone.now() - timedelta(hours=age),
+                'sms_enabled': True, 'phone_verified': True, 'phone_number': '+254700000001',
+            })
+
+    def test_gis_route_polygon_and_empty_viewport(self):
+        self.assertRedirects(self.client.get('/map/'), '/gis/', fetch_redirect_response=False)
+        self.assertEqual(self.client.get('/gis/').status_code, 200)
+        outside = self.client.get('/api/v1/zones/', {'bbox': '36,-2,37,-1'})
+        self.assertNotIn('Synthetic Pilot Zone', outside.content.decode())
+        hit = self.client.get('/api/v1/zones/', {'bbox': '34.85,-0.25,34.95,-0.15'})
+        self.assertEqual(hit.status_code, 200)
+        self.assertContains(hit, 'Synthetic Pilot Zone')
+        self.assertContains(hit, 'Polygon')
+
+    def test_daily_rows_and_unavailable_hourly_api(self):
+        today = timezone.now().date()
+        with patch('core.data_sources.forecast.daily_discharge', return_value={today: 50, today + timedelta(days=1): None}):
+            self.assertEqual(generate_7day_forecasts(), 1)
+        saved = FloodPrediction.objects.get()
+        self.assertIsNone(saved.water_level_metres)
+        self.assertEqual(saved.river_discharge_m3s, 50)
+        self.assertEqual(saved.metadata['method'], 'uncalibrated_discharge_index')
+        cell = h3.latlng_to_cell(-0.2, 34.9, 7)
+        route = f'/api/v1/h3-cells/{cell}/timeline/'
+        with patch('core.data_sources.forecast.cell_timeline', side_effect=ForecastUnavailable):
+            unavailable = self.client.get(route)
+        self.assertEqual(unavailable.status_code, 503)
+        self.assertEqual(unavailable.json()['timeline'], [])
+        fixture = [{'hour': 0, 'predicted_score': 0.7}]
+        with patch('core.data_sources.forecast.cell_timeline', return_value=fixture):
+            available = self.client.get(route)
+        self.assertEqual(available.status_code, 200)
+        self.assertEqual(available.json()['forecast_status'], 'experimental')
+
+    def test_authorized_alert_dry_run_filters_by_location_without_transport(self):
+        route = reverse('alertzone-dispatch-alert', args=[self.zone.pk])
+        with patch('core.tasks.dispatch_manual_alert.delay') as send:
+            self.assertIn(self.client.post(route, {'channels': ['sms']}, format='json').status_code, (401, 403))
+            self.client.force_authenticate(self.authority)
+            preview = self.client.post(route, {'channels': ['sms']}, format='json')
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.json()['target_user_count'], 1)
+            live = self.client.post(route, {'channels': ['sms'], 'test_mode': False}, format='json')
+            self.assertEqual(live.status_code, 409)
+            send.assert_not_called()
+
+    def test_automatic_opt_in_and_mocked_fallback(self):
+        with patch('core.tasks._send_sms_alert') as sms:
+            self.assertEqual(dispatch_alerts(self.zone.pk, 0.9), [])
+            sms.assert_not_called()
+
+        with override_settings(FLOODGUARD_EXTERNAL_ALERTS_ENABLED=True, FLOODGUARD_AUTOMATIC_ALERTS_ENABLED=True):
+            redis = MagicMock()
+            redis.exists.return_value = False
+            with patch('core.tasks._send_sms_alert', return_value=(False, None)) as sms, patch(
+                'core.tasks._send_email_alert_fallback', return_value=True
+            ) as email, patch('core.tasks.get_redis_client', return_value=redis):
+                dispatch_alerts(self.zone.pk, 0.9)
+                sms.assert_called_once()
+                email.assert_called_once()
+                self.assertEqual(email.call_args.args[0].username, 'inside')
+        self.assertEqual(AlertLog.objects.get().channel, 'Email')
