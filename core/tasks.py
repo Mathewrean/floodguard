@@ -129,11 +129,15 @@ def notify_responders_of_report(report_id):
             'report_id': report.id,
             'severity': report.severity,
             'severity_label': severity_name,
-            'location': {'lat': lat, 'lon': lon} if lat and lon else None,
+            'location': {'lat': lat, 'lon': lon} if lat is not None and lon is not None else None,
             'status': report.status,
             'created_at': report.created_at.isoformat(),
         }
     )
+
+    if not (getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False)
+            and getattr(settings, 'FLOODGUARD_REPORT_NOTIFICATIONS_ENABLED', False)):
+        return {'notified': 0}
 
     authority_users = User.objects.filter(
         groups__name='EmergencyTeam',
@@ -147,7 +151,7 @@ def notify_responders_of_report(report_id):
         except UserProfile.DoesNotExist:
             continue
 
-        if not profile.phone_number or not profile.sms_enabled:
+        if not profile.phone_number or not profile.phone_verified or not profile.sms_enabled:
             continue
 
         redis_key = f"report_alert:{report.id}:{user.id}"
@@ -157,14 +161,11 @@ def notify_responders_of_report(report_id):
 
         message = (
             f"INCIDENT REPORT #{report.id} - Severity: {severity_name} - "
-            f"Location: {lat},{lon}. "
             f"Respond via FloodGuard dashboard."
         )
 
         delivery_success, provider_message_id = _send_sms_alert(user, None, message, redis_key)
-        if not delivery_success and user.email:
-            _send_email_alert_fallback(user, None, message, severity_name)
-        notified += 1
+        notified += int(bool(delivery_success))
 
     logger.info(f"Notified {notified} responders for report #{report.id}")
     return {'notified': notified}

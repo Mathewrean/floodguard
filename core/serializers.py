@@ -48,7 +48,7 @@ class IncidentReportSerializer(serializers.ModelSerializer):
     location = GeometryField(required=False)
     latitude = serializers.FloatField(write_only=True, required=False)
     longitude = serializers.FloatField(write_only=True, required=False)
-    water_depth_cm = serializers.IntegerField(write_only=True, required=False)
+    water_depth_cm = serializers.IntegerField(min_value=0, max_value=500, required=False, allow_null=True)
     photo = serializers.ImageField(write_only=True, required=False, allow_null=True)
     image = serializers.ImageField(write_only=True, required=False, allow_null=True)
     # Validate photo: max 5MB, dimensions max 2000x2000
@@ -82,8 +82,15 @@ class IncidentReportSerializer(serializers.ModelSerializer):
             'acknowledged_at', 'cluster_id', 'created_at', 'updated_at',
         ]
 
+    def validate_description(self, value):
+        if not 10 <= len(value.strip()) <= 3000:
+            raise serializers.ValidationError('Enter a description between 10 and 3000 characters.')
+        return value.strip()
+
     def validate_location(self, value):
-        # Validate location is within configured geographic bounds
+        from core.route_assessment import valid_lonlat
+        if value.geom_type != 'Point' or value.empty or not valid_lonlat(value.x, value.y):
+            raise serializers.ValidationError('Provide a valid point with latitude and longitude.')
         lon = value.x
         lat = value.y
         bounds = getattr(settings, 'DEFAULT_GEO_BOUNDS', None)
@@ -98,10 +105,9 @@ class IncidentReportSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         latitude = attrs.pop('latitude', None)
         longitude = attrs.pop('longitude', None)
-        attrs.pop('water_depth_cm', None)
         image = attrs.pop('image', None)
         if image and not attrs.get('photo'):
-            attrs['photo'] = image
+            attrs['photo'] = self.validate_photo(image)
         if not attrs.get('location') and latitude is not None and longitude is not None:
             attrs['location'] = Point(longitude, latitude, srid=4326)
         if not attrs.get('location'):
@@ -122,6 +128,13 @@ class AlertLogSerializer(serializers.ModelSerializer):
 
     def get_zone_name(self, obj):
         return obj.alert_zone.name if obj.alert_zone_id else None
+
+
+class PublicAlertLogSerializer(AlertLogSerializer):
+    """Only a coarse notice, not operator message or delivery metadata."""
+
+    class Meta(AlertLogSerializer.Meta):
+        fields = ['id', 'zone_name', 'triggered_at']
 
 
 class FloodPredictionSerializer(serializers.ModelSerializer):

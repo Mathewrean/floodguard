@@ -132,6 +132,10 @@ class IncidentReport(models.Model):
         choices=SEVERITY_CHOICES,
         validators=[MinValueValidator(1), MaxValueValidator(5)]
     )
+    water_depth_cm = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(500)],
+        help_text='Optional estimate reported by the submitter, not a measured reading.',
+    )
     description = models.TextField()
     photo = models.ImageField(upload_to='incident_photos/', blank=True, null=True)
     status = models.CharField(

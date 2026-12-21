@@ -138,6 +138,9 @@ FLOODGUARD_EXTERNAL_ALERTS_ENABLED = project_config(
 FLOODGUARD_AUTOMATIC_ALERTS_ENABLED = project_config(
     'FLOODGUARD_AUTOMATIC_ALERTS_ENABLED', default=False, cast=bool,
 )
+FLOODGUARD_REPORT_NOTIFICATIONS_ENABLED = project_config(
+    'FLOODGUARD_REPORT_NOTIFICATIONS_ENABLED', default=False, cast=bool,
+)
 CELERY_BEAT_SCHEDULE = {
     'fetch-flood-api': {
         'task': 'core.tasks.fetch_flood_data',

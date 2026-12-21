@@ -170,3 +170,78 @@ class NativeWarningFlowTests(TestCase):
             result = self.client.post(path, {}, format='json')
             self.assertEqual(result.json()['operator_advisory']['source'], 'gemini')
             advisory.assert_called_once_with({'LOW': 0, 'MODERATE': 0, 'HIGH': 1, 'CRITICAL': 0})
+
+    def test_community_report_is_private_and_enters_responder_review(self):
+        from core.models import IncidentReport
+
+        citizen = User.objects.create_user('citizen')
+        viewer = User.objects.create_user('unrelated-citizen')
+        self.client.force_authenticate(citizen)
+        with patch('core.tasks.notify_responders_of_report.apply_async') as enqueue, self.captureOnCommitCallbacks(execute=True):
+            created = self.client.post('/api/v1/reports/', {
+                'latitude': -1.2864, 'longitude': 36.8172, 'severity': 4,
+                'description': 'Synthetic report: water on the public road.', 'water_depth_cm': 26,
+                'status': 'verified', 'reviewed_by': viewer.pk,
+            }, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        record = IncidentReport.objects.get(pk=created.json()['id'])
+        self.assertEqual(record.status, 'pending')
+        self.assertEqual(record.water_depth_cm, 26)
+        self.assertEqual(record.submitted_by, citizen)
+        self.assertIsNone(record.reviewed_by)
+        enqueue.assert_called_once_with(args=(record.pk,), retry=False)
+        path = f'/api/v1/reports/{record.pk}/'
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(self.client.patch(path + 'verify/', {'status': 'verified'}, format='json').status_code, 403)
+        self.client.force_authenticate(viewer)
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.client.force_login(viewer)
+        self.assertNotContains(self.client.get('/reports/'), 'Synthetic report')
+        self.client.force_authenticate(User.objects.get(username='pilot_operator'))
+        verified = self.client.patch(path + 'verify/', {'status': 'verified'}, format='json')
+        self.assertEqual(verified.status_code, 200)
+        self.assertEqual(verified.json()['status'], 'verified')
+
+    def test_invalid_report_photo_and_point_create_no_records(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from core.models import IncidentReport
+
+        invalid = self.client.post('/reports/submit/', {
+            'latitude': -1.2864, 'longitude': 36.8172, 'severity': 2,
+            'description': 'Synthetic report with a malformed image.',
+            'photo': SimpleUploadedFile('sample.png', b'not an image', content_type='image/png'),
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(invalid.status_code, 400)
+        result = self.client.post('/api/v1/reports/', {
+            'latitude': 151, 'longitude': 36.8172, 'severity': 2,
+            'description': 'Synthetic report outside Earth bounds.',
+        }, format='json')
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(IncidentReport.objects.count(), 0)
+
+    def test_private_alert_delivery_fields_never_appear_in_public_history(self):
+        AlertLog.objects.create(alert_zone=self.zone, message='Internal delivery note',
+                                channel='SMS', delivery_status='sent',
+                                provider_message_id='test-private-provider-number', recipient_count=5)
+        AlertLog.objects.create(alert_zone=self.zone, message='Failed internal alert', channel='SMS', delivery_status='failed')
+        response = self.client.get('/api/v1/alerts/')
+        self.assertEqual(response.status_code, 200)
+        results = response.json()['results']
+        self.assertEqual(len(results), 1)
+        self.assertEqual(set(results[0]), {'id', 'zone_name', 'triggered_at'})
+        self.assertNotContains(self.client.get('/alerts/history/'), 'Internal delivery note')
+        self.client.force_authenticate(User.objects.get(username='pilot_operator'))
+        response = self.client.get('/api/v1/alerts/')
+        self.assertEqual(response.json()['count'], 2)
+        self.assertIn('provider_message_id', response.json()['results'][0])
+
+    def test_report_notification_transport_is_off_even_for_high_severity(self):
+        from core.models import IncidentReport
+        from core.tasks import notify_responders_of_report
+
+        record = IncidentReport.objects.create(location=Point(36.8, 0, srid=4326), severity=5,
+                                               description='Synthetic severe report')
+        with patch('core.tasks._send_sms_alert') as sms, patch('core.tasks._send_email_alert_fallback') as email:
+            self.assertEqual(notify_responders_of_report(record.pk), {'notified': 0})
+            sms.assert_not_called()
+            email.assert_not_called()

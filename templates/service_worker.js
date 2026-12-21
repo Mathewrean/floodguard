@@ -1,13 +1,5 @@
-const CACHE = 'floodguard-v1';
-const API_CACHE = 'floodguard-api-v1';
-
-const PRECACHE = [
-    '/',
-    '/gis/',
-    '/safe-route/',
-    '/about/',
-    '/impact/',
-    '/reports/submit/',
+const CACHE = 'floodguard-shell-v2';
+const PUBLIC_STATIC = [
     '/static/css/style.css',
     '/static/js/location.js',
     '/static/js/main.js',
@@ -15,56 +7,42 @@ const PRECACHE = [
     '/static/js/offline.js',
     '/static/js/offline_store.js',
 ];
+const APP_PAGES = new Set(['/', '/gis/', '/safe-route/', '/about/']);
 
-const API_ROUTES = [
-    '/api/v1/zones/',
-    '/api/v1/stats/',
-    '/api/v1/impact/',
-    '/api/v1/milestones/',
-    '/health/',
-];
-
-self.addEventListener('install', e => {
-    e.waitUntil(
-        caches.open(CACHE).then(c => c.addAll(PRECACHE)).then(() => self.skipWaiting())
-    );
+self.addEventListener('install', event => {
+    // Only public assets. The HTML routes can contain account details and CSRF state.
+    event.waitUntil((async () => {
+        const cache = await caches.open(CACHE);
+        await Promise.allSettled(PUBLIC_STATIC.map(path =>
+            cache.add(new Request(path, { credentials: 'omit' }))
+        ));
+        await self.skipWaiting();
+    })());
 });
 
-self.addEventListener('activate', e => {
-    e.waitUntil(
-        caches.keys().then(keys =>
-            Promise.all(keys.filter(k => k !== CACHE && k !== API_CACHE).map(k => caches.delete(k))
-        ).then(() => self.clients.claim())
-    );
+self.addEventListener('activate', event => {
+    event.waitUntil(caches.keys().then(keys =>
+        Promise.all(keys.filter(key => key.startsWith('floodguard-') && key !== CACHE)
+            .map(key => caches.delete(key)))
+    ).then(() => self.clients.claim()));
 });
 
-self.addEventListener('fetch', e => {
-    const url = new URL(e.request.url);
-    if (API_ROUTES.some(r => url.pathname.startsWith(r))) {
-        e.respondWith(
-            caches.open(API_CACHE).then(cache =>
-                cache.match(e.request).then(cached => {
-                    const network = fetch(e.request).then(res => {
-                        if (res.ok) cache.put(e.request, res.clone());
-                        return res;
-                    }).catch(() => cached);
-                    return cached || network;
-                })
-            )
-        );
+self.addEventListener('fetch', event => {
+    const { request } = event;
+    const url = new URL(request.url);
+    if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+
+    // Never replay a cached flood reading, decision, report or API response.
+    if (request.mode === 'navigate' && APP_PAGES.has(url.pathname)) {
+        event.respondWith(fetch(request).catch(() => new Response(
+            'You are offline. Current flood information is unavailable. Follow local official advice.',
+            { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }
+        )));
         return;
     }
-    if (e.request.mode === 'navigate') {
-        e.respondWith(
-            fetch(e.request).catch(() =>
-                caches.match(e.request).then(c => c || caches.match('/'))
-            )
-        );
-        return;
+    if (url.pathname.startsWith('/static/')) {
+        event.respondWith(caches.match(request).then(cached => cached || fetch(request)));
     }
-    e.respondWith(
-        caches.match(e.request).then(c => c || fetch(e.request))
-    );
 });
 
 self.addEventListener('push', e => {

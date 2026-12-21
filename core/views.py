@@ -40,6 +40,7 @@ from .serializers import (
     FloodReadingSerializer,
     IncidentReportSerializer,
     AlertLogSerializer,
+    PublicAlertLogSerializer,
     FloodPredictionSerializer
 )
 
@@ -320,12 +321,30 @@ class FloodReadingViewSet(viewsets.ModelViewSet):
         return Response({'heatmap': data})
 
 
+
+def _save_incident_report(serializer, user):
+    report = serializer.save(submitted_by=user if user.is_authenticated else None)
+    if report.severity >= 3:
+        def enqueue():
+            from core.tasks import notify_responders_of_report
+            try:
+                notify_responders_of_report.apply_async(args=(report.id,), retry=False)
+            except Exception:
+                logger.warning("Responder notification could not be queued for report %s", report.id)
+        transaction.on_commit(enqueue)
+    return report
+
 class IncidentReportViewSet(viewsets.ModelViewSet):
     queryset = IncidentReport.objects.all().select_related('submitted_by', 'reviewed_by', 'acknowledged_by').order_by('-created_at')
     serializer_class = IncidentReportSerializer
 
     def get_queryset(self):
         queryset = IncidentReport.objects.all().select_related('submitted_by', 'reviewed_by', 'acknowledged_by').order_by('-created_at')
+        user = self.request.user
+        if not user.is_authenticated:
+            return queryset.none()
+        if not is_authority_user(user):
+            queryset = queryset.filter(submitted_by=user)
         status_filter = self.request.query_params.get('status')
         submitted_by = self.request.query_params.get('submitted_by')
         if status_filter:
@@ -349,12 +368,7 @@ class IncidentReportViewSet(viewsets.ModelViewSet):
         return super().get_throttles()
 
     def perform_create(self, serializer):
-        user = self.request.user if self.request.user.is_authenticated else None
-        report = serializer.save(submitted_by=user)
-
-        if report.severity >= 3:
-            from core.tasks import notify_responders_of_report
-            notify_responders_of_report.delay(report.id)
+        _save_incident_report(serializer, self.request.user)
 
     @action(detail=True, methods=['patch'])
     def verify(self, request, pk=None):
@@ -403,7 +417,8 @@ class IncidentReportViewSet(viewsets.ModelViewSet):
                 'risk_level': risk_level,
                 'description': report.description,
                 'status': report.status,
-                'location': {'lat': lat, 'lon': lon} if lat and lon else None,
+                'location': {'lat': lat, 'lon': lon} if lat is not None and lon is not None else None,
+                'water_depth_cm': report.water_depth_cm,
                 'submitted_by': report.submitted_by.username if report.submitted_by else None,
                 'created_at': report.created_at.isoformat(),
                 'acknowledged_by': report.acknowledged_by.username if report.acknowledged_by else None,
@@ -417,8 +432,18 @@ class AlertLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AlertLog.objects.all().select_related('alert_zone').order_by('-triggered_at')
     serializer_class = AlertLogSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
-    pagination_class = None
     throttle_classes = [MonitoringRateThrottle]
+    pagination_class = StandardPagination
+
+    def get_serializer_class(self):
+        return AlertLogSerializer if is_authority_user(self.request.user) else PublicAlertLogSerializer
+
+    def get_queryset(self):
+        records = super().get_queryset()
+        if is_authority_user(self.request.user):
+            return records
+        return records.filter(delivery_status__in=('sent', 'delivered'))
+
 
 
 class FloodPredictionViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1034,77 +1059,25 @@ def gis_dashboard(request):
 
 
 def report_submit(request):
-    """Handle citizen report submission"""
-    if request.method == 'POST':
-        try:
-            # Extract form data
-            latitude = float(request.POST.get('latitude', 0))
-            longitude = float(request.POST.get('longitude', 0))
-            severity = int(request.POST.get('severity', 1))
-            description = request.POST.get('description', '')
-            
-            # Validate severity range
-            if severity < 1 or severity > 5:
-                raise ValueError("Severity must be between 1 and 5")
-            
-            # Validate description length
-            if len(description) < 10:
-                raise ValueError("Description must be at least 10 characters")
-            
-            # Validate coordinates within configured geographic bounds
-            bounds = getattr(settings, 'DEFAULT_GEO_BOUNDS', None)
-            if bounds and len(bounds) == 4:
-                min_lon, min_lat, max_lon, max_lat = bounds
-                if not (min_lon <= longitude <= max_lon and min_lat <= latitude <= max_lat):
-                    raise ValueError(f"Location outside supported area (bounds: {bounds})")
-            
-            # Create point
-            location = Point(longitude, latitude, srid=4326)
-            
-            # Create report
-            report = IncidentReport.objects.create(
-                location=location,
-                severity=severity,
-                description=description,
-                submitted_by=request.user if request.user.is_authenticated else None
-            )
-            
-            # Handle photo upload if present
-            if 'photo' in request.FILES:
-                photo = request.FILES['photo']
-                # Validate file size (max 5MB)
-                if photo.size > 5 * 1024 * 1024:
-                    raise ValueError("Photo must be under 5MB")
-                report.photo = photo
-                report.save()
-            
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return JsonResponse({'success': True, 'report_id': report.id})
-            else:
-                return render(request, 'reports/submit.html', {
-                    'success': True,
-                    'report_id': report.id
-                })
-                
-        except ValueError as e:
-            error_msg = str(e)
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return JsonResponse({'success': False, 'error': error_msg})
-            else:
-                return render(request, 'reports/submit.html', {
-                    'error': error_msg
-                })
-        except Exception as e:
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return JsonResponse({'success': False, 'error': 'An unexpected error occurred'})
-            else:
-                return render(request, 'reports/submit.html', {
-                    'error': 'An unexpected error occurred. Please try again.'
-                })
-    
-    # GET request - show form
-    return render(request, 'reports/submit.html')
+    """Use the same validation as the JSON submission endpoint."""
+    if request.method != 'POST':
+        return render(request, 'reports/submit.html')
+    fields = request.POST.copy()
+    if 'photo' in request.FILES:
+        fields['photo'] = request.FILES['photo']
+    serializer = IncidentReportSerializer(data=fields)
+    ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    if not serializer.is_valid():
+        if ajax:
+            return JsonResponse({'success': False, 'errors': serializer.errors}, status=400)
+        return render(request, 'reports/submit.html', {'error': 'Check the incident location and report fields.'}, status=400)
+    report = _save_incident_report(serializer, request.user)
+    if ajax:
+        return JsonResponse({'success': True, 'report_id': report.id}, status=201)
+    return render(request, 'reports/submit.html', {'success': True, 'report_id': report.id})
 
+
+@login_required
 def report_list(request):
     """List all reports"""
     reports = IncidentReport.objects.select_related(
@@ -1112,18 +1085,22 @@ def report_list(request):
         'reviewed_by',
         'acknowledged_by'
     ).all().order_by('-created_at')
+    if not is_authority_user(request.user):
+        reports = reports.filter(submitted_by=request.user)
     context = {
-        'reports': reports,
+        'reports': reports[:100],
+        'is_response_team': is_authority_user(request.user),
     }
     return render(request, 'reports/list.html', context)
 
 def alert_history(request):
-    """Alert history view"""
-    alerts = AlertLog.objects.select_related('alert_zone').all().order_by('-triggered_at')
-    context = {
-        'alerts': alerts,
-    }
-    return render(request, 'alerts/history.html', context)
+    """Public history omits delivery and operator records."""
+    records = AlertLog.objects.select_related('alert_zone').order_by('-triggered_at')
+    authority = is_authority_user(request.user)
+    if not authority:
+        records = records.filter(delivery_status__in=('sent', 'delivered'))
+    return render(request, 'alerts/history.html', {'alerts': records[:100], 'show_delivery': authority})
+
 
 def map_view(request):
     """Redirect old map page to GIS dashboard"""

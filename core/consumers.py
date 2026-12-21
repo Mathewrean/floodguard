@@ -1,5 +1,6 @@
 import json
 from channels.generic.websocket import AsyncWebsocketConsumer
+from channels.db import database_sync_to_async
 
 class AlertConsumer(AsyncWebsocketConsumer):
     async def connect(self):
@@ -22,7 +23,14 @@ class AlertConsumer(AsyncWebsocketConsumer):
 
 
 class IncidentReportConsumer(AsyncWebsocketConsumer):
+    room_group_name = None
+
     async def connect(self):
+        from core.permissions import is_authority_user
+
+        if not await database_sync_to_async(is_authority_user)(self.scope.get('user')):
+            await self.close(code=4403)
+            return
         self.room_group_name = 'incident_reports'
         await self.channel_layer.group_add(self.room_group_name, self.channel_name)
         await self.accept()
@@ -32,7 +40,8 @@ class IncidentReportConsumer(AsyncWebsocketConsumer):
         }))
 
     async def disconnect(self, close_code):
-        await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
+        if self.room_group_name:
+            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
 
     async def receive(self, text_data):
         pass

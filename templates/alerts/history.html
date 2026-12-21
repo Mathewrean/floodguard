@@ -24,12 +24,12 @@
                     <tr>
                         <td>{{ alert.triggered_at|date:"M d, Y H:i" }}</td>
                         <td>{{ alert.alert_zone.name }}</td>
-                        <td>{{ alert.message|truncatewords:20 }}</td>
-                        <td>{{ alert.channel }}</td>
+                        <td>{% if show_delivery %}{{ alert.message|truncatewords:20 }}{% else %}FloodGuard alert recorded{% endif %}</td>
+                        <td>{% if show_delivery %}{{ alert.channel }}{% else %}–{% endif %}</td>
                         <td>
                             <span class="severity-badge severity-{{ alert.severity|lower }}">{{ alert.get_severity_display }}</span>
                         </td>
-                        <td>{{ alert.get_delivery_status_display }}</td>
+                        <td>{% if show_delivery %}{{ alert.get_delivery_status_display }}{% else %}–{% endif %}</td>
                     </tr>
                     {% empty %}
                     <tr>

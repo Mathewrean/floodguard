@@ -6,7 +6,7 @@
     <div class="container">
         <div class="section-header">
             <h1>Incident Reports</h1>
-            <p>Browse all flood incident reports submitted by the community.</p>
+            <p>{% if is_response_team %}Review flood reports submitted by the community.{% else %}View the reports you submitted.{% endif %}</p>
         </div>
         <button type="button" class="btn btn-secondary" aria-label="Export reports" id="export-reports-btn">Export</button>
         <div class="table-responsive">
