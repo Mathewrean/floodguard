@@ -1,47 +1,22 @@
 // FloodGuard GIS Dashboard - H3-based Dynamic Risk Zoning
 // Implements modern GIS flood intelligence with location search and safe route integration
 
-const RISK_COLORS = {
-    SAFE: { color: '#059669', opacity: 0.25 },
-    LOW: { color: '#16A34A', opacity: 0.25 },
-    MODERATE: { color: '#D97706', opacity: 0.35 },
-    HIGH: { color: '#EA580C', opacity: 0.45 },
-    CRITICAL: { color: '#DC2626', opacity: 0.50 },
-    EXTREME: { color: '#7F1D1D', opacity: 0.60 },
-};
+const RISK_COLORS = Object.freeze({
+    EXTREME: { label: 'Extreme', threshold: 0.95, color: '#751f38', opacity: 0.60, range: '0.95–1.00' },
+    CRITICAL: { label: 'Critical', threshold: 0.85, color: '#a82c35', opacity: 0.50, range: '0.85–0.94' },
+    HIGH: { label: 'High', threshold: 0.70, color: '#bd5126', opacity: 0.45, range: '0.70–0.84' },
+    MODERATE: { label: 'Moderate', threshold: 0.40, color: '#9b6117', opacity: 0.32, range: '0.40–0.69' },
+    LOW: { label: 'Low index', threshold: 0.20, color: '#466e87', opacity: 0.24, range: '0.20–0.39' },
+    SAFE: { label: 'Very low index', threshold: 0, color: '#597078', opacity: 0.17, range: 'Below 0.20' },
+});
+const UNKNOWN_RISK = { label: 'Unknown', color: '#59616a', opacity: 0.13 };
 
-const RISKS = [
-    { threshold: 0.85, label: 'CRITICAL', level: 'CRITICAL', color: '#DC2626' },
-    { threshold: 0.70, label: 'HIGH', level: 'HIGH', color: '#EA580C' },
-    { threshold: 0.40, label: 'MODERATE', level: 'MODERATE', color: '#D97706' },
-    { threshold: 0.20, label: 'LOW', level: 'LOW', color: '#16A34A' },
-    { threshold: 0.0, label: 'SAFE', level: 'SAFE', color: '#059669' },
-];
-
-const FORECAST_RISK_COLORS = {
-    SAFE: { color: '#059669', opacity: 0.40, dash: true },
-    LOW: { color: '#16A34A', opacity: 0.40, dash: true },
-    MODERATE: { color: '#D97706', opacity: 0.40, dash: true },
-    HIGH: { color: '#EA580C', opacity: 0.40, dash: true },
-    CRITICAL: { color: '#DC2626', opacity: 0.40, dash: true },
-    EXTREME: { color: '#7F1D1D', opacity: 0.40, dash: true },
-};
-
-function getRiskInfo(score) {
-    const num = Number(score) || 0;
-    for (const risk of RISKS) {
-        if (num >= risk.threshold) return risk;
+function getGisRiskBand(score) {
+    if (score === null || score === undefined || score === '' || !Number.isFinite(Number(score))) {
+        return { colour: UNKNOWN_RISK.color, label: UNKNOWN_RISK.label };
     }
-    return RISKS[RISKS.length - 1];
-}
-
-function getRiskBand(score) {
-    const num = Number(score) || 0;
-    if (num >= 0.85) return { colour: '#DC2626', label: 'CRITICAL' };
-    if (num >= 0.70) return { colour: '#EA580C', label: 'HIGH' };
-    if (num >= 0.40) return { colour: '#D97706', label: 'MODERATE' };
-    if (num >= 0.20) return { colour: '#16A34A', label: 'LOW' };
-    return { colour: '#059669', label: 'SAFE' };
+    const band = Object.values(RISK_COLORS).find(level => Number(score) >= level.threshold) || UNKNOWN_RISK;
+    return { colour: band.color, label: band.label };
 }
 
 let gisMap = null;
@@ -101,6 +76,7 @@ async function initGisDashboard() {
 
     // Render risk legend
     renderRiskLegend();
+    if (!new URLSearchParams(window.location.search).has('view')) locateIfAlreadyAllowed();
 
     // Load zones, readings, and the actual H3 risk cells for the initial viewport.
     await Promise.all([loadZones(), loadReadings()]);
@@ -121,29 +97,24 @@ async function initGisDashboard() {
 }
 
 function renderRiskLegend() {
-    const legendEl = document.querySelector('.gis-risk-legend');
+    const legendEl = document.getElementById('gis-risk-bands');
     if (!legendEl) return;
-    
-    const levels = ['CRITICAL', 'HIGH', 'MODERATE', 'LOW', 'SAFE', 'EXTREME'];
-    const ranges = {
-        CRITICAL: '≥ 0.85',
-        HIGH: '≥ 0.70',
-        MODERATE: '≥ 0.40',
-        LOW: '≥ 0.20',
-        SAFE: '< 0.20 (low index, not a safety guarantee)',
-        EXTREME: '≥ 0.95',
-    };
-    
-    legendEl.innerHTML = levels.map(level => {
-        const band = RISK_COLORS[level] || { color: '#888888', opacity: 0.25 };
-        return `
-            <div class="legend-item" style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
-                <span style="display:inline-block;width:16px;height:16px;border-radius:3px;background:${band.color};opacity:${band.opacity};border:1px solid ${band.color}"></span>
-                <span style="font-size:12px;font-weight:600">${level === 'SAFE' ? 'Very low index' : level}</span>
-                <span style="font-size:11px;color:#666">${ranges[level]}</span>
-            </div>
-        `;
-    }).join('');
+    legendEl.innerHTML = Object.values(RISK_COLORS).map(({ label, color, range }) =>
+        `<li class="gis-legend-item"><span class="gis-legend-swatch" style="background:${color}" aria-hidden="true"></span>
+        <strong>${label}</strong><span class="gis-legend-range">${range}</span></li>`
+    ).join('');
+}
+
+async function locateIfAlreadyAllowed() {
+    if (!navigator.permissions?.query || !navigator.geolocation) return;
+    try {
+        const permission = await navigator.permissions.query({ name: 'geolocation' });
+        if (permission.state === 'granted' && locationRequest === 0 && !routePick) {
+            await useMyLocation(false, true);
+        }
+    } catch (_) {
+        // Some browsers do not expose this permission. The button still works.
+    }
 }
 
 async function loadH3Cells() {
@@ -189,12 +160,12 @@ async function loadH3Cells() {
             const isPropagated = props.propagated === true;
             const propagationHour = props.propagation_hour;
 
-            const band = isForecastCell ? FORECAST_RISK_COLORS[props.risk_level] : RISK_COLORS[props.risk_level];
+            const band = RISK_COLORS[props.risk_level] || UNKNOWN_RISK;
             let opacity = isForecastCell ? 0.40 : (band?.opacity || 0.25);
 
             // Interpolated cells at 65% opacity (0.65 * base)
             if (isInterpolated && !isForecastCell) {
-                opacity = 0.65;
+                opacity *= 0.65;
             }
 
             // Propagated cells at 55% opacity (lighter tint effect)
@@ -222,7 +193,7 @@ async function loadH3Cells() {
 
             let popupContent = `<strong>H3 risk cell</strong><br>`;
             popupContent += `Risk index: ${(score * 100).toFixed(0)}/100<br>`;
-            popupContent += `Risk Level: ${props.risk_level}<br>`;
+            popupContent += `Risk Level: ${escapeHTML(band.label)}<br>`;
             popupContent += `Resolution: ${props.resolution} — ${_getResolutionLabel(props.resolution)}<br>`;
             if (isInterpolated) {
                 popupContent += `<em>Interpolated estimate</em><br>`;
@@ -463,19 +434,19 @@ function stopSimulation() {
 
 function createZonePopup(zone) {
     const score = Number(zone.risk_score || 0);
-    const band = getRiskBand(score);
+    const band = getGisRiskBand(score);
     
     return `
         <div style="min-width:200px;font-family:-apple-system,Arial,sans-serif">
             <div style="background:${band.colour};padding:8px 12px;border-radius:6px 6px 0 0">
                 <strong style="color:white;font-size:14px">${escapeHTML(zone.name)}</strong>
             </div>
-            <div style="padding:10px 12px;background:white">
+            <div style="padding:10px 12px;background:var(--surface);color:var(--text)">
                 <div style="font-size:13px;margin-bottom:6px">
-                    <span style="color:${band.colour};font-weight:700">${band.label}</span>
+                    <span style="color:var(--text);font-weight:700">${band.label}</span>
                     <span style="margin-left:8px">${(score * 100).toFixed(0)}/100 index</span>
                 </div>
-                <div style="font-size:12px;color:#666">
+                <div style="font-size:12px;color:var(--text-muted)">
                     <div>Threshold: ${(zone.risk_threshold || 0.7) * 100}%</div>
                     <div>Updated: ${timeAgo(zone.updated || zone.created)}</div>
                 </div>
@@ -492,21 +463,15 @@ async function loadZones() {
 
     try {
         const zones = normaliseList(await fetchJSON('/api/v1/zones/'));
-        if (!zones.length) {
-            const panel = document.querySelector('.gis-info-section');
-            if (panel) {
-                panel.innerHTML = '<div style="padding:12px;color:#666">No zones loaded yet. Add flood zones to see risk data.</div>';
-            }
-            return;
-        }
-
-        // Render zone polygons
         if (h3Layer) h3Layer.remove();
         h3Layer = L.layerGroup().addTo(gisMap);
+        const zoneStatus = document.getElementById('gis-zone-status');
+        if (zoneStatus) zoneStatus.textContent = zones.length ? '' : 'No monitored zones are loaded. A blank area is not evidence of safety.';
+        if (!zones.length) return;
 
         zones.forEach(zone => {
             const score = Number(zone.risk_score || 0);
-            const band = getRiskBand(score);
+            const band = getGisRiskBand(score);
 
             // Create GeoJSON from zone polygon
             if (zone.polygon && zone.polygon.coordinates) {
@@ -556,7 +521,7 @@ async function loadReadings() {
             if (!reading.location || !reading.location.coordinates) return;
             const [lon, lat] = reading.location.coordinates;
             const score = Number(reading.risk_score || 0);
-            const band = getRiskBand(score);
+            const band = getGisRiskBand(score);
             
             L.circleMarker([lat, lon], {
                 radius: 7,
@@ -644,6 +609,10 @@ function bindGisControls() {
     const toggleBtn = document.getElementById('gis-panel-toggle');
     const closeBtn = document.getElementById('gis-panel-close');
     const legendToggle = document.getElementById('gis-legend-toggle');
+    document.getElementById('gis-near-me-dismiss')?.addEventListener('click', () => {
+        document.getElementById('gis-near-me').hidden = true;
+    });
+
 
     if (searchBtn) searchBtn.addEventListener('click', doLocationSearch);
     if (searchInput) searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doLocationSearch(); });
@@ -831,22 +800,24 @@ function openSelectedRoute(event) {
     window.location.assign('/safe-route/');
 }
 
-async function useMyLocation(setStart = false) {
+async function useMyLocation(setStart = false, automatic = false) {
+    const requestAtStart = locationRequest;
     const btn = document.getElementById(setStart ? 'gis-route-use-location' : 'gis-location-btn');
     const quality = document.getElementById('gis-location-quality');
     const label = btn?.textContent;
-    if (btn) { btn.disabled = true; btn.textContent = 'Locating…'; }
+    if (!automatic && btn) { btn.disabled = true; btn.textContent = 'Locating…'; }
     try {
         if (!navigator.geolocation) throw Error('Device location is unavailable');
         const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
             resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
         ));
+        if (automatic && (requestAtStart !== locationRequest || routePick || btn?.disabled)) return;
         const { latitude: lat, longitude: lon, accuracy } = position.coords;
         if (![lat, lon, accuracy].every(Number.isFinite) || accuracy <= 0) throw Error('Unknown accuracy');
         if (userMarker) userMarker.remove();
         if (accuracyCircle) accuracyCircle.remove();
         userMarker = L.marker([lat, lon], { title: 'Approximate device location' }).addTo(gisMap);
-        accuracyCircle = L.circle([lat, lon], { radius: accuracy, color: '#B45309', fillOpacity: 0.08 }).addTo(gisMap);
+        accuracyCircle = L.circle([lat, lon], { radius: accuracy, color: '#305e77', fillOpacity: 0.08 }).addTo(gisMap);
         gisMap.fitBounds(accuracyCircle.getBounds(), { maxZoom: 16, padding: [25, 25] });
         if (quality) quality.textContent = `Device location ±${Math.ceil(accuracy)} m`;
         if (setStart && accuracy <= 100) applyRoutePin('source', lat, lon);
@@ -854,23 +825,23 @@ async function useMyLocation(setStart = false) {
             const status = document.getElementById('gis-route-content');
             if (status) status.textContent = 'Location is too approximate for a route start. Place the start pin manually.';
         }
-        await checkLocationRisk(lat, lon, accuracy);
+        await checkLocationRisk(lat, lon, accuracy, automatic);
     } catch (_) {
         if (quality) quality.textContent = 'Location unavailable. Search for a place or choose a point on the map.';
-        showError('Could not read device location. Select a point on the map instead.');
+        if (!automatic) showError('Could not read device location. Select a point on the map instead.');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = label; }
+        if (!automatic && btn) { btn.disabled = false; btn.textContent = label; }
     }
 }
 
-async function checkLocationRisk(lat, lon, accuracy) {
+async function checkLocationRisk(lat, lon, accuracy, automatic = false) {
     const request = ++locationRequest;
     const risk = document.getElementById('info-risk');
     const coverage = document.getElementById('info-severity');
     const title = document.getElementById('info-name');
     const updated = document.getElementById('info-updated');
     if (!risk || !coverage) return;
-    if (title) title.textContent = 'Selected location';
+    if (title) title.textContent = accuracy ? 'Near me' : 'Selected location';
     risk.textContent = 'Checking coverage…';
     coverage.textContent = 'Not yet assessed';
     if (updated) updated.textContent = accuracy ? `Device accuracy ±${Math.ceil(accuracy)} m` : 'Map point';
@@ -886,7 +857,11 @@ async function checkLocationRisk(lat, lon, accuracy) {
             no_known_hazard: 'No mapped elevated risk found; not confirmed safe',
             unknown: 'Risk unknown: incomplete or stale data',
         };
-        risk.textContent = labels[data.risk_status] || labels.unknown;
+        const noFreshObservation = data.risk_status === 'known_hazard' && data.hazards?.length &&
+            !data.hazards.some(hazard => hazard.fresh);
+        risk.textContent = noFreshObservation
+            ? 'Mapped elevated risk nearby; current conditions not verified'
+            : labels[data.risk_status] || labels.unknown;
         coverage.textContent = data.coverage_status === 'complete' ? 'Within current monitored coverage' :
             data.coverage_status === 'partial' ? 'Only part of this area is monitored' : 'Current coverage unavailable';
         if (data.hazards?.length && title) title.textContent = data.hazards[0].name;
@@ -896,7 +871,21 @@ async function checkLocationRisk(lat, lon, accuracy) {
             coverage.textContent = 'No current result. Check official advice.';
         }
     }
-    if (request === locationRequest) document.getElementById('gis-panel')?.classList.remove('collapsed');
+    if (request === locationRequest) {
+        const panel = document.getElementById('gis-panel');
+        if (!automatic || window.matchMedia('(min-width: 769px)').matches) panel?.classList.remove('collapsed');
+        if (automatic) showNearMeSummary(title?.textContent, risk.textContent, coverage.textContent, accuracy);
+    }
+}
+
+function showNearMeSummary(name, risk, coverage, accuracy) {
+    const card = document.getElementById('gis-near-me');
+    if (!card) return;
+    card.querySelector('[data-near-me-name]').textContent = name === 'Near me' ? '' : name || '';
+    card.querySelector('[data-near-me-result]').textContent = risk;
+    card.querySelector('[data-near-me-coverage]').textContent = coverage +
+        (accuracy ? ` · Device accuracy ±${Math.ceil(accuracy)} m` : '');
+    card.hidden = false;
 }
 
 function openRouteMode() {
@@ -975,7 +964,7 @@ function addCompassControl() {
 
 // Expose for template
 window.initGisDashboard = initGisDashboard;
-window.getRiskInfo = getRiskInfo;
+
 window.loadZones = loadZones;
 window.loadH3Cells = loadH3Cells;
 

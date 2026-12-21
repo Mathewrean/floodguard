@@ -118,3 +118,28 @@
     .fg-route-planner .route-picker-card { padding: .75rem; }
     .gis-dashboard .gis-left-panel.collapsed { visibility: hidden; }
 }
+
+/* Leave the basemap quiet so advisory layers remain easy to pick out. */
+.gis-dashboard .leaflet-tile-pane { filter: saturate(.52); }
+.gis-dashboard .gis-left-panel, .gis-dashboard .gis-legend { box-shadow: 0 3px 10px #152b3524; }
+.gis-dashboard .gis-panel-header h2 { color: var(--text); }
+.gis-dashboard .gis-legend {
+    padding: .7rem .8rem;
+    max-width: min(16rem, 85%);
+    border: 1px solid var(--border);
+}
+.gis-legend-note { margin-top: .4rem; color: var(--text-muted); font-size: .75rem; }
+.gis-legend.is-collapsed .gis-legend-note { display: none; }
+.gis-legend .legend-items { margin: 0; padding: 0; list-style: none; }
+.gis-legend-range { margin-left: auto; color: var(--text-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.gis-near-me {
+    position: absolute; z-index: var(--panel-z-index); top: 3.5rem; right: .9rem;
+    width: min(18rem, calc(100% - 1.8rem)); padding: .65rem .8rem;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: .55rem; box-shadow: var(--shadow-sm); font-size: .85rem;
+}
+.gis-near-me[hidden] { display: none; }
+.gis-near-me > div { display: flex; align-items: center; justify-content: space-between; }
+.gis-near-me p { margin: .2rem 0; }
+.gis-near-me small { color: var(--text-muted); }
+.gis-near-me [data-near-me-name]:empty { display: none; }

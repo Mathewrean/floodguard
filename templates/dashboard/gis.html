@@ -6,7 +6,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 <link rel="stylesheet" href="{% static 'css/flood-operations.css' %}?v={{ STATIC_VERSION }}" />
 <style>
-.gis-dashboard { position: relative; height: 100vh; width: 100%; overflow: hidden; }
+.gis-dashboard { position: relative; height: calc(100dvh - 68px); min-height: 26rem; width: 100%; overflow: hidden; }
 .gis-map { position: absolute; inset: 0; z-index: var(--map-z-index); }
 
 .gis-panel-toggle {
@@ -16,7 +16,7 @@
 
 .gis-left-panel {
     position: absolute; top: 0; left: 0; bottom: 0; width: 320px;
-    background: var(--surface); backdrop-filter: blur(8px);
+    background: var(--surface);
     z-index: var(--panel-z-index); display: flex; flex-direction: column;
     border-right: 1px solid var(--border); box-shadow: var(--shadow-md);
     transition: transform 0.3s ease;
@@ -49,7 +49,7 @@
 
 .gis-legend {
     position: absolute; bottom: 24px; left: 12px; z-index: var(--legend-z-index);
-    background: var(--surface); backdrop-filter: blur(6px); border-radius: 10px;
+    background: var(--surface);  border-radius: 10px;
     padding: 12px 14px; box-shadow: var(--shadow-sm); min-width: 140px;
 }
 .gis-legend h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #666; }
@@ -57,7 +57,7 @@
 .gis-legend-swatch { width: 14px; height: 14px; border-radius: 4px; }
 
 .btn { border: none; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
-.btn-primary { background: var(--primary-light); color: white; }
+.btn-primary { background: var(--action-bg); color: white; }
 .btn-secondary { background: var(--surface-soft); color: var(--text); }
 .btn-success { background: var(--safe); color: white; }
 .btn-danger { background: var(--danger); color: white; }
@@ -149,12 +149,13 @@
       </div>
 
       <div class="gis-info-section" id="gis-info-section">
-        <h3>Location Details</h3>
+        <h3>Location details</h3>
+        <p class="fg-coverage-note" id="gis-zone-status" role="status"></p>
         <div class="gis-info-card">
           <div class="gis-info-row"><span>Location</span><span id="info-name">--</span></div>
           <div class="gis-info-row"><span>Flood Risk</span><span id="info-risk">--</span></div>
           <div class="gis-info-row"><span>Risk Level</span><span id="info-severity">--</span></div>
-          <div class="gis-info-row"><span>Updated</span><span id="info-updated">--</span></div>
+          <div class="gis-info-row"><span>Location accuracy</span><span id="info-updated">--</span></div>
           <button id="gis-route-btn" class="btn btn-primary btn-block">Explore Route Options</button>
         </div>
       </div>
@@ -194,24 +195,21 @@
     <button type="button" class="btn btn-secondary" data-gis-route-pick="cancel">Cancel pin selection</button>
   </div>
 
+  <aside id="gis-near-me" class="gis-near-me" aria-label="Near me result" hidden>
+    <div><strong>Near me</strong><button id="gis-near-me-dismiss" class="btn btn-secondary" type="button" aria-label="Dismiss nearby result">×</button></div>
+    <p data-near-me-name></p>
+    <p data-near-me-result role="status"></p>
+    <small data-near-me-coverage></small>
+  </aside>
+
   <div class="gis-legend gis-risk-legend">
     <h4>Estimated flood risk</h4>
-    <button id="gis-legend-toggle" class="gis-legend-toggle" type="button" aria-expanded="true" aria-label="Minimize flood risk legend">
+    <button id="gis-legend-toggle" class="gis-legend-toggle" type="button" aria-controls="gis-risk-bands" aria-expanded="true" aria-label="Minimize flood risk legend">
       <span class="gis-legend-toggle-label">Hide legend</span><span class="gis-legend-chevron" aria-hidden="true">⌃</span>
     </button>
-    <div class="legend-items">
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#7F1D1D;opacity:0.60"></span><strong>EXTREME</strong> (≥0.95)</div>
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#DC2626;opacity:0.50"></span><strong>CRITICAL</strong> (≥0.85)</div>
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#EA580C;opacity:0.45"></span><strong>HIGH</strong> (≥0.70)</div>
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#D97706;opacity:0.35"></span><strong>MODERATE</strong> (≥0.40)</div>
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#16A34A;opacity:0.25"></span><strong>LOW</strong> (≥0.20)</div>
-      <div class="gis-legend-item"><span class="gis-legend-swatch" style="background:#059669;opacity:0.65;background-image:repeating-linear-gradient(45deg,#059669,#059669 2px,#000 2px,#000 4px)"></span><strong>Interpolated estimate</strong> (lower opacity)</div>
-    </div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11px;color:#666">
-        <div>Current estimate: solid outline</div>
-        <div>Forecast estimate: dashed outline</div>
-        <div>Interpolated cells: 65% opacity</div>
-      </div>
+    <ul class="legend-items" id="gis-risk-bands" aria-label="Risk index bands"></ul>
+    <p class="gis-legend-note">Dashed outlines mark forecasts. Blank areas have no estimate.</p>
+
   </div>
 </section>
 {% endblock %}
