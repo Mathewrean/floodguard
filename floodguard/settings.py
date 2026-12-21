@@ -184,6 +184,10 @@ if project_config('FLOODGUARD_BASIN_SCREENING_ENABLED', default=False, cast=bool
         'task': 'core.tasks.refresh_kenya_basin_screening', 'schedule': 7200,
     }
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+if project_config('FLOODGUARD_KMD_ADVISORIES_ENABLED', default=False, cast=bool):
+    CELERY_BEAT_SCHEDULE['refresh-kmd-official-advisories'] = {
+        'task': 'core.tasks.refresh_kmd_official_advisories', 'schedule': 600,
+    }
 CELERY_BEAT_MAX_LOOP_INTERVAL = 300
 # Concurrency will be set via --concurrency flag in Railway
 if REDIS_URL and REDIS_URL.startswith('rediss://'):

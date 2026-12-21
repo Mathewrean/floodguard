@@ -28,3 +28,11 @@ Keep `FLOODGUARD_EXTERNAL_ALERTS_ENABLED=False` and `FLOODGUARD_AUTOMATIC_ALERTS
 Prove the full data-to-warning cycle in one basin with authority-reviewed thresholds. Measure lead time, false alarms, missed events, delivery latency, uptime and cost per household reached in drills. Publish limitations and use official alerts as the authority. Do not infer worldwide local accuracy from a global weather feed.
 
 [Security](security-rules.md) · [Access](login-access.md) · [Data](data-rules.md) · [Threat map](threat-map.md) · [Launch checklist](launch-checklist.md)
+
+## Official Kenya Met advisories
+
+Use `python manage.py refresh_official_advisories` once in the pilot. Enable
+`FLOODGUARD_KMD_ADVISORIES_ENABLED=True` on pilot Celery beat for 10-minute
+checks against the [WMO-listed source](https://alertingauthority.wmo.int/authorities.php?recId=80).
+The public map and admin panel read only the cache. This read-only feed never
+triggers or sends SMS or email and never issues FloodGuard warnings.

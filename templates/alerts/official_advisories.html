@@ -1,0 +1,24 @@
+{% load tz %}
+<section class="gis-layer-section fg-monitoring-block">
+  <h3>Official Kenya Met advisories</h3>
+  {% if official.state != 'current' %}
+    <p>Current advisories could not be verified here.</p>
+  {% else %}
+    {% timezone "Africa/Nairobi" %}
+    {% for row in official.advisories %}
+      <article class="gis-info-card">
+        <h4><a href="{{ row.source_url }}">{{ row.headline }}</a></h4>
+        <p>{{ row.severity }}{% if row.areas %} · {{ row.areas|join:"; " }}{% endif %}</p>
+        <p>Issued {{ row.sent|date:"d M Y H:i" }} EAT.
+          {% if row.onset %}Expected from {{ row.onset|date:"d M Y H:i" }} EAT.{% endif %}
+          Expires {{ row.expires|date:"d M Y H:i" }} EAT.</p>
+        {% if row.instruction %}<p>{{ row.instruction }}</p>{% endif %}
+      </article>
+    {% empty %}
+      <p>No current advisories were found in the records checked. This is not an all-clear.</p>
+    {% endfor %}
+    <small>Feed checked {{ official.checked_at|date:"d M Y H:i" }} EAT · Not a street-level assessment.</small>
+    {% endtimezone %}
+  {% endif %}
+  <p><a href="{{ official.warnings_url }}">Check Kenya Met directly</a></p>
+</section>

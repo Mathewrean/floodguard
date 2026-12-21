@@ -657,3 +657,12 @@ def refresh_kenya_basin_screening():
 
     result = kenya_basin_screening(refresh=True)
     return sum(point["status"] == "fresh" for basin in result["basins"] for point in basin["points"])
+
+
+@shared_task(soft_time_limit=90, time_limit=100)
+def refresh_kmd_official_advisories():
+    from .official_advisories import refresh_official_advisories
+
+    result = refresh_official_advisories()
+    return {"state": result["state"], "records_checked": result["records_checked"],
+            "active_advisories": len(result["advisories"])}

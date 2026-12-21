@@ -29,3 +29,31 @@ No forecast skill, public alert readiness, recipient delivery, cost savings or l
 - Pending before any public warning operation: compare forecast quality against observed flood events, validate real road-provider alternatives, test provider receipts with approved recipients, and run an authorized field drill. Keep automatic warning dispatch off.
 
 Alert outcomes have one meaning: **provider accepted**, **rejected**, or **send unconfirmed**. A queued dashboard request is not a provider acceptance. When an operator enables both channels, SMS is preferred and email is attempted only after a definite SMS rejection. Timeouts after a request can have reached the provider; retain the duplicate lock, show the send as unconfirmed, and reconcile before retrying. A live delivery receipt and confirmation on the approved phone are still required for a handset trial. [Africa's Talking distinguishes acceptance from delivery](https://help.africastalking.com/en/articles/16150386-messaging-error-codes).
+
+Official KMD CAP mirror launch gate: test that expiry, cancellation, unavailable
+source, and current official instructions render correctly and separately from
+FloodGuard forecasts. Manual source refresh is read-only; verify periodic worker
+uptime before relying on it as an operational mirror.
+
+### Kenya field verification status, 21 December 2026
+- Actual KMD CAP: five public source documents parsed; no current advisories
+  found among those records. The newest feed item was issued 24 October.
+  This tests source access and expiry, not whether all warnings are published
+  there or whether conditions are safe.
+- Native Django/PostGIS: 53 tests passed, including resident map and advisory
+  expiry/cancellation, report validation/authorization, and alert review.
+  Three browser-logic suites passed (GPS handling, map state, offline safety).
+  The broader legacy pytest suite did not pass. It must not be represented as
+  part of the native pass.
+- Live release blockers: obtain observed, timestamped river levels and
+  independent event records (including known non-flood periods); replay
+  as-issued forecasts at 24/48/72h. Report missed events, false alarms,
+  lead times and missing observations separately for river, urban drainage
+  and lakeshore floods. Do not use forecast data as ground truth.
+- Independently check road status with local authorities. Road-provider
+  geometry cannot establish passability. Confirm any SMS drill on one
+  approved handset and in provider delivery logs, and record elapsed time.
+  A network acceptance response alone does not pass the drill.
+- Run in shadow mode first: no automated public notices. A county partner
+  must approve thresholds, message wording and fallback contact procedures
+  before testing operational public warnings.

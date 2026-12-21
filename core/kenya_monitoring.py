@@ -13,6 +13,7 @@ from django.utils import timezone
 from .basin_screening import kenya_basin_screening
 from .county_screening import county_screening
 from .models import FloodReading
+from .official_advisories import official_snapshot
 
 EAT = ZoneInfo("Africa/Nairobi")
 
@@ -66,6 +67,7 @@ def monitoring_snapshot():
         if len(gauges) >= 50:
             break
     return {
+        "official": official_snapshot(),
         "counties": counties, "counties_fresh": sum(row["status"] == "fresh" for row in counties),
         "basins": basins, "reaches_fresh": sum(p["status"] == "fresh" for row in basins for p in row["points"]),
         "reach_count": sum(len(row["points"]) for row in basins), "gauges": gauges,

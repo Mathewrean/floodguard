@@ -1117,9 +1117,13 @@ def decision_support(request):
     return render(request, 'dashboard/decision_support.html', context)
 
 
+@never_cache
 def gis_dashboard(request):
     """H3-based GIS flood intelligence dashboard."""
+    from .official_advisories import official_snapshot
+
     context = {
+        'official': official_snapshot(),
         'user': request.user if request.user.is_authenticated else None,
     }
     return render(request, 'dashboard/gis.html', context)
