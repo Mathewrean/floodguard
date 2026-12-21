@@ -216,7 +216,7 @@
             const article = document.createElement('article');
             article.className = 'route-result-card';
             const heading = document.createElement('h3');
-            heading.textContent = `Option ${index + 1}`;
+            heading.textContent = routes.length === 1 ? 'Road route' : `Option ${index + 1}`;
             const metrics = document.createElement('p');
             const km = Number.isFinite(route.distance_km) && route.distance_km >= 0 ? route.distance_km
                 : Number.isFinite(route.distance_m) && route.distance_m >= 0 ? route.distance_m / 1000 : null;
@@ -287,9 +287,18 @@
                 return;
             }
             renderRoutes(routes);
-            status(`${routes.length} road route option${routes.length === 1 ? '' : 's'} found. These are not verified safe.`);
-        } catch {
-            if (state.routeVersion === version) status('Road routing is unavailable. Check the points and try again later.', 'error');
+            const recommendation = typeof response.recommendation === 'string' ? response.recommendation.trim() : '';
+            const summary = routes.length === 1
+                ? 'Only one road route was found; no alternate to compare. This is not a safety clearance.'
+                : `${routes.length} road route options found. None are verified safe.`;
+            status(recommendation || summary, routes.length === 1 || routes.every(route => route.risk_status === 'known_hazard') ? 'warning' : 'info');
+        } catch (error) {
+            if (state.routeVersion !== version) return;
+            if (error?.code === 'no_route') {
+                status('No connected road route was found for these points and travel mode. Check the pins and try again.', 'warning');
+            } else {
+                status('Road routing is temporarily unavailable. Try again later.', 'error');
+            }
         } finally {
             if (state.routeVersion === version) button.disabled = false;
         }

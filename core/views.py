@@ -780,6 +780,15 @@ def _safe_route_graphhopper(values):
     if not key:
         return Response({'error': 'Road routing is unavailable in this environment'}, status=503)
 
+    def route_unavailable():
+        return Response({'error': 'Road routing provider unavailable'}, status=503)
+
+    def no_route():
+        return Response({
+            'error': 'No connected road route was found for these points and travel mode.',
+            'code': 'no_route',
+        }, status=503)
+
     try:
         result = requests.get(
             settings.GRAPHOPPER_URL,
@@ -795,16 +804,30 @@ def _safe_route_graphhopper(values):
             ],
             timeout=(3, 8), allow_redirects=False,
         )
+        if result.status_code == 400:
+            body = result.json()
+            hints = body.get('hints') if isinstance(body, dict) else None
+            no_route_details = {
+                'com.graphhopper.util.exceptions.ConnectionNotFoundException',
+                'com.graphhopper.util.exceptions.PointNotFoundException',
+            }
+            if isinstance(hints, list) and hints and all(
+                isinstance(hint, dict) and isinstance(hint.get('details'), str)
+                and hint['details'] in no_route_details for hint in hints
+            ):
+                return no_route()
         if result.status_code != 200:
             logger.warning("Road provider returned HTTP %s", result.status_code)
-            return Response({'error': 'Road routing provider unavailable'}, status=503)
+            return route_unavailable()
         body = result.json()
-        paths = body.get('paths', []) if isinstance(body, dict) else []
+        paths = body.get('paths') if isinstance(body, dict) else None
     except (requests.RequestException, ValueError):
         logger.warning("Road provider request failed")
-        return Response({'error': 'Road routing provider unavailable'}, status=503)
+        return route_unavailable()
     if not isinstance(paths, list):
-        paths = []
+        return route_unavailable()
+    if not paths:
+        return no_route()
 
     labels = {
         'known_hazard': 'Crosses a mapped elevated-risk zone',
@@ -848,7 +871,17 @@ def _safe_route_graphhopper(values):
         return Response({'error': 'No usable road route returned'}, status=503)
     order = {'no_known_hazard': 0, 'unknown': 1, 'known_hazard': 2}
     candidates.sort(key=lambda route: (order[route['risk_status']], route['distance_km'] if route['distance_km'] is not None else math.inf))
-    if all(route['risk_status'] == 'known_hazard' for route in candidates):
+    if len(candidates) == 1:
+        only = candidates[0]
+        only['label'] = 'Road route'
+        risk = only['risk_status']
+        assessment_note = {
+            'known_hazard': 'It crosses a mapped elevated-risk area. Check official advice before travelling.',
+            'unknown': 'Flood risk is not fully assessed. Check official advice before travelling.',
+            'no_known_hazard': 'No mapped hazard was found in the assessed data. That does not establish safety.',
+        }[risk]
+        message = f'Only one road route was found; no alternate to compare. {assessment_note}'
+    elif all(route['risk_status'] == 'known_hazard' for route in candidates):
         message = 'Every returned option crosses mapped elevated risk. No alternative has been confirmed.'
     elif not any(route['eligible_for_comparison'] for route in candidates):
         message = 'No option has complete current coverage without a mapped hazard. Check official advice before travelling.'
