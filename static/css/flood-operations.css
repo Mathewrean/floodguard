@@ -121,7 +121,11 @@
 
 /* Leave the basemap quiet so advisory layers remain easy to pick out. */
 .gis-dashboard .leaflet-tile-pane { filter: saturate(.52); }
-.gis-dashboard .gis-left-panel, .gis-dashboard .gis-legend { box-shadow: 0 3px 10px #152b3524; }
+.gis-dashboard .gis-left-panel, .gis-dashboard .gis-legend {
+    background: var(--surface);
+    backdrop-filter: none;
+    box-shadow: 0 3px 10px #152b3524;
+}
 .gis-dashboard .gis-panel-header h2 { color: var(--text); }
 .gis-dashboard .gis-legend {
     padding: .7rem .8rem;
