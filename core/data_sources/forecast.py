@@ -13,12 +13,12 @@ class ForecastUnavailable(ValueError):
     """A source returned missing, invalid or incomplete data."""
 
 
-def _fetch(url, **params):
+def _fetch(url, *, batch=False, **params):
     try:
         response = requests.get(url, params=params, timeout=8)
         response.raise_for_status()
         payload = response.json()
-        if not isinstance(payload, dict):
+        if not isinstance(payload, list if batch else dict):
             raise ValueError("Invalid forecast response")
         return payload
     except (requests.RequestException, ValueError) as exc:
@@ -58,6 +58,35 @@ def _indexed_series(payload, section, variable, parse_time, maximum=None):
 def daily_discharge(lat, lon, *, days=7):
     payload = _fetch(FLOOD_URL, latitude=lat, longitude=lon, daily="river_discharge", forecast_days=days, timezone="GMT")
     return _indexed_series(payload, "daily", "river_discharge", date.fromisoformat)
+
+
+def batch_daily_discharge(points, *, days=3):
+    """Single bounded, positional request; missing rows remain unavailable."""
+    if not 2 <= len(points) <= 24 or not 1 <= days <= 7:
+        raise ForecastUnavailable("Unsupported discharge batch size")
+    payload = _fetch(
+        FLOOD_URL, batch=True,
+        latitude=",".join(str(point["latitude"]) for point in points),
+        longitude=",".join(str(point["longitude"]) for point in points),
+        daily="river_discharge", forecast_days=days, timezone="GMT",
+    )
+    if len(payload) != len(points):
+        raise ForecastUnavailable("Provider returned the wrong number of points")
+    result = {}
+    for point, row in zip(points, payload):
+        try:
+            if row.get("utc_offset_seconds") != 0 or row["daily_units"]["river_discharge"] != "m³/s":
+                continue
+            lat, lon = float(row["latitude"]), float(row["longitude"])
+            if not (math.isfinite(lat) and math.isfinite(lon)):
+                continue
+            if abs(lat - point["latitude"]) > 0.15 or abs(lon - point["longitude"]) > 0.15:
+                continue
+            daily = _indexed_series(row, "daily", "river_discharge", date.fromisoformat)
+            result[point["id"]] = {"latitude": lat, "longitude": lon, "daily": daily}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return result
 
 
 def hourly_weather(lat, lon, *, days=3, variables=("precipitation", "rain")):

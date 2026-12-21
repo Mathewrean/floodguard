@@ -1,0 +1,126 @@
+{
+  "basin_source": "https://wra.go.ke/basin-areas-2/",
+  "coordinate_note": "Public river reaches compiled from field reports, not live gauge readings. Returned models represent grid cells near the reaches.",
+  "basins": [
+    {
+      "id": "lake-victoria-north",
+      "name": "Lake Victoria North",
+      "points": [
+        {
+          "id": "nzoia-mumias",
+          "name": "Nzoia · Mumias reach",
+          "latitude": 0.3722,
+          "longitude": 34.4875,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12146387_01.pdf#page=178"
+        },
+        {
+          "id": "nzoia-rwambwa",
+          "name": "Nzoia · Rwambwa reach",
+          "latitude": 0.121333,
+          "longitude": 34.090867,
+          "reference": "https://repository.seku.ac.ke/bitstream/handle/123456789/729/Gikuma-Njuru_National%20water%20quality%20synthesis...PDF?isAllowed=y&sequence=1#page=51"
+        }
+      ]
+    },
+    {
+      "id": "lake-victoria-south",
+      "name": "Lake Victoria South",
+      "points": [
+        {
+          "id": "nyando",
+          "name": "Nyando river reach",
+          "latitude": -0.125,
+          "longitude": 34.96,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12146387_01.pdf#page=178"
+        },
+        {
+          "id": "sondu",
+          "name": "Sondu river reach",
+          "latitude": -0.392,
+          "longitude": 35.013,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12146387_01.pdf#page=178"
+        }
+      ]
+    },
+    {
+      "id": "rift-valley",
+      "name": "Rift Valley",
+      "points": [
+        {
+          "id": "turkwel-lodwar",
+          "name": "Turkwel · Lodwar reach",
+          "latitude": 3.111111,
+          "longitude": 35.6,
+          "reference": "https://www.water.go.ke/sites/default/files/2025-01/SUPPLY%20AND%20INSTALLATION%20OF%205%20TELEMETRIC%20MONITORING%20STATIONS.pdf#page=40"
+        },
+        {
+          "id": "kerio-lower",
+          "name": "Lower Kerio reach",
+          "latitude": 1.918889,
+          "longitude": 36.018056,
+          "reference": "https://www.water.go.ke/sites/default/files/2025-01/SUPPLY%20AND%20INSTALLATION%20OF%205%20TELEMETRIC%20MONITORING%20STATIONS.pdf#page=40"
+        }
+      ]
+    },
+    {
+      "id": "athi",
+      "name": "Athi",
+      "points": [
+        {
+          "id": "nairobi-lower",
+          "name": "Nairobi River · lower reach",
+          "latitude": -1.194,
+          "longitude": 37.119,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12146387_01.pdf#page=178"
+        },
+        {
+          "id": "athi-kibwezi",
+          "name": "Athi · Kibwezi Bridge reach",
+          "latitude": -2.2015,
+          "longitude": 38.0577,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12146387_01.pdf#page=178"
+        }
+      ]
+    },
+    {
+      "id": "tana",
+      "name": "Tana",
+      "points": [
+        {
+          "id": "tana-garissa",
+          "name": "Tana · Garissa reach",
+          "latitude": -0.463848,
+          "longitude": 39.636621,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12388906_01.pdf#page=148"
+        },
+        {
+          "id": "tana-garsen",
+          "name": "Tana · Garsen reach",
+          "latitude": -2.288736,
+          "longitude": 40.126703,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12388906_01.pdf#page=148"
+        }
+      ]
+    },
+    {
+      "id": "ewaso-ngiro-north",
+      "name": "Ewaso Ng’iro North",
+      "points": [
+        {
+          "id": "ewaso-upper",
+          "name": "Upper Ewaso Ng’iro reach",
+          "latitude": 0.089722,
+          "longitude": 36.905,
+          "reference": "https://www.water.go.ke/sites/default/files/2025-01/telemetric%20loggers.pdf#page=36"
+        },
+        {
+          "id": "ewaso-archers",
+          "name": "Ewaso Ng’iro · Archer’s Post reach",
+          "latitude": 0.642,
+          "longitude": 37.678,
+          "reference": "https://openjicareport.jica.go.jp/pdf/12146387_01.pdf#page=177"
+        }
+      ]
+    }
+  ]
+}

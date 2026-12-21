@@ -147,3 +147,7 @@
 .gis-near-me p { margin: .2rem 0; }
 .gis-near-me small { color: var(--text-muted); }
 .gis-near-me [data-near-me-name]:empty { display: none; }
+
+.fg-basin-list { margin: 0; padding-left: 1.1rem; font-size: .82rem; }
+.fg-basin-list li { margin: .4rem 0; }
+.fg-basin-list p { margin: .25rem 0; }

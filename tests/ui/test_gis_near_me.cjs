@@ -40,7 +40,7 @@ function setup(permission, reply, gpsError = false) {
         },
         map,
     });
-    for (const id of ['gis-county-screening', 'gis-county-select']) elements.set(id, { addEventListener() {} });
+    for (const id of ['gis-county-screening', 'gis-county-select', 'gis-basin-screening']) elements.set(id, { addEventListener() {} });
     vm.runInContext(js + '\ngisMap = map;', ctx);
     return { ctx, card, requests, child, gpsCalls: () => gpsCalls };
 }

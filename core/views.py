@@ -895,6 +895,14 @@ def _safe_route_graphhopper(values):
 
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
+def api_kenya_basins(request):
+    from .basin_screening import kenya_basin_screening
+
+    return Response(kenya_basin_screening())
+
+
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
 def api_kenya_screening(request):
     from .county_screening import county_screening
 

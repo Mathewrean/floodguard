@@ -148,6 +148,19 @@
         </label>
       </div>
 
+      <details class="gis-info-section" id="gis-basin-screening">
+        <summary>Kenya’s six river basins</summary>
+        <p class="fg-coverage-note">Two reference reaches per basin. Modelled discharge, not gauge readings or flood warnings.</p>
+        <p id="gis-basin-status" role="status">Open to load river forecasts.</p>
+        <ol class="fg-basin-list" id="gis-basin-list"></ol>
+      </details>
+      <details class="gis-info-section" id="gis-county-screening">
+        <summary>Kenya rainfall screening</summary>
+        <p class="fg-coverage-note">One weather point per county. Not a flood forecast or road safety check.</p>
+        <label for="gis-county-select">County</label>
+        <select id="gis-county-select" disabled><option value="">Choose a county</option></select>
+        <p id="gis-county-result" role="status">Open to load the county readings.</p>
+      </details>
       <div class="gis-info-section" id="gis-info-section">
         <h3>Location details</h3>
         <p class="fg-coverage-note" id="gis-zone-status" role="status"></p>
@@ -161,13 +174,6 @@
       </div>
     </div>
 
-    <details class="gis-info-section" id="gis-county-screening">
-      <summary>Kenya rainfall screening</summary>
-      <p class="fg-coverage-note">One weather point per county. Not a flood forecast or road safety check.</p>
-      <label for="gis-county-select">County</label>
-      <select id="gis-county-select" disabled><option value="">Choose a county</option></select>
-      <p id="gis-county-result" role="status">Open to load the county readings.</p>
-    </details>
     <section class="gis-route-section" id="gis-route-section" aria-labelledby="gis-route-title">
       <h3 id="gis-route-title">Route options</h3>
       <p class="fg-coverage-note" id="gis-route-help">Pick both points or enter latitude, longitude. Route options are not verified safe. Never enter floodwater.</p>

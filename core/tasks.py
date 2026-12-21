@@ -649,3 +649,11 @@ def refresh_kenya_weather_screening():
     from .county_screening import county_screening
 
     return county_screening(refresh=True)["status"]
+
+
+@shared_task
+def refresh_kenya_basin_screening():
+    from .basin_screening import kenya_basin_screening
+
+    result = kenya_basin_screening(refresh=True)
+    return sum(point["status"] == "fresh" for basin in result["basins"] for point in basin["points"])

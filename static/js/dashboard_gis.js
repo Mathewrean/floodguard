@@ -1035,3 +1035,37 @@ countySelect?.addEventListener('change', () => {
         gisMap.setView([row.latitude, row.longitude], 9);
     }
 });
+
+const basinPanel = document.getElementById('gis-basin-screening');
+basinPanel?.addEventListener('toggle', async () => {
+    if (!basinPanel.open) return;
+    const status = document.getElementById('gis-basin-status');
+    const list = document.getElementById('gis-basin-list');
+    status.textContent = 'Loading modelled river discharge…';
+    try {
+        const response = await fetch('/api/v1/kenya-basins/', { cache: 'no-store' });
+        if (!response.ok) throw new Error('river forecast unavailable');
+        const { basins } = await response.json();
+        const fresh = basins.flatMap(basin => basin.points).filter(point => point.status === 'fresh');
+        status.textContent = `${fresh.length} of 12 reaches have current model data across Kenya’s six basins.`;
+        list.replaceChildren(...basins.map(basin => {
+            const item = document.createElement('li');
+            const group = document.createElement('details');
+            const label = document.createElement('summary');
+            label.textContent = `${basin.name} · ${basin.status}`;
+            group.append(label);
+            for (const point of basin.points) {
+                const row = document.createElement('p');
+                const next = point.daily?.[1];
+                const measured = next ? `${next.discharge_m3_s.toLocaleString('en-KE', {maximumFractionDigits: 1})} m³/s on ${next.date_utc} UTC` : 'forecast unavailable';
+                row.textContent = `${point.name}: ${measured}${point.status === 'stale' ? ' (stale, not current)' : ''}.`;
+                group.append(row);
+            }
+            item.append(group);
+            return item;
+        }));
+    } catch (_) {
+        list.replaceChildren();
+        status.textContent = 'River forecast unavailable. Close and reopen to retry.';
+    }
+});

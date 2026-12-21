@@ -49,6 +49,7 @@ urlpatterns = [
     path('api/v1/beneficiaries/', views.beneficiaries_list, name='api-beneficiaries'),
     path('api/v1/data-sources/', views.data_sources_view, name='data-sources'),
     path('api/v1/ai-analysis/', views.ai_flood_analysis, name='ai-analysis'),
+    path('api/v1/kenya-basins/', views.api_kenya_basins, name='api-kenya-basins'),
     path('api/v1/kenya-screening/', views.api_kenya_screening, name='api-kenya-screening'),
     path('api/v1/location-coverage/', views.api_location_coverage, name='api-location-coverage'),
     path('api/v1/safe-route/', views.safe_route_view, name='safe-route'),

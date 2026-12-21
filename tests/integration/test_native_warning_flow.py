@@ -146,6 +146,12 @@ class NativeWarningFlowTests(TestCase):
         provider.assert_not_called()
         self.assertEqual(len(response.json()['counties']), 47)
         self.assertEqual(response.json()['status'], 'unknown')
+        with patch('requests.get') as provider:
+            response = self.client.get('/api/v1/kenya-basins/')
+        provider.assert_not_called()
+        self.assertEqual(len(response.json()['basins']), 6)
+        self.assertEqual(sum(len(basin['points']) for basin in response.json()['basins']), 12)
+
 
     def test_legacy_location_outside_coverage_does_not_claim_low_risk(self):
         result = self.client.get('/api/v1/user-zone/', {'lat': -1.3, 'lon': 36.8})
