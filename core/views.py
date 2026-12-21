@@ -160,6 +160,7 @@ class AlertZoneViewSet(viewsets.ModelViewSet):
             not isinstance(channel, str) or channel not in valid_channels for channel in channels
         ):
             return Response({'error': 'Select SMS, email, or both'}, status=400)
+        channels = list(dict.fromkeys(channels))
         if not isinstance(test_message, str) or len(test_message) > 1000:
             return Response({'error': 'Message must be text of at most 1000 characters'}, status=400)
         if not zone.is_active:
@@ -195,8 +196,11 @@ class AlertZoneViewSet(viewsets.ModelViewSet):
                 'channels': channels,
                 'target_user_count': len(target_users),
                 'message': message,
-                'note': 'Test mode - no messages actually sent. Live delivery also requires an enabled notification configuration.'
+                'note': 'Preview only. SMS is preferred and email is a fallback if both are selected.'
             })
+
+        if not target_users:
+            return Response({'status': 'no_eligible_recipients'}, status=409)
 
         # Trigger actual alert dispatch using existing task
         try:
@@ -211,17 +215,15 @@ class AlertZoneViewSet(viewsets.ModelViewSet):
             )
 
             return Response({
-                'status': 'dispatched',
+                'status': 'queued',
                 'zone': zone.name,
                 'channels': channels,
                 'target_user_count': len(target_users),
                 'task_id': task.id,
-                'message': message
-            })
-        except Exception as e:
-            return Response({
-                'error': f'Failed to dispatch alert: {str(e)}'
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            }, status=status.HTTP_202_ACCEPTED)
+        except Exception:
+            logger.warning('Alert queue outcome unconfirmed')
+            return Response({'error': 'Queue outcome unconfirmed. Check alert history before retrying.'}, status=503)
 
 
 class FloodReadingViewSet(viewsets.ModelViewSet):
@@ -1027,7 +1029,7 @@ def admin_dashboard(request):
         return redirect('login')
     activity = AlertLog.objects.select_related('alert_zone')
     summary = activity.filter(triggered_at__gte=timezone.now() - timedelta(hours=24)).aggregate(
-        queued=Count('pk', filter=Q(delivery_status='pending')),
+        unconfirmed=Count('pk', filter=Q(delivery_status='pending')),
         accepted=Count('pk', filter=Q(delivery_status='sent')),
         delivered=Count('pk', filter=Q(delivery_status='delivered')),
         failed=Count('pk', filter=Q(delivery_status__in=('failed', 'undelivered'))),

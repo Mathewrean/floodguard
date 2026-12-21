@@ -4,7 +4,6 @@ from django.contrib.gis.geos import Point
 from django.utils import timezone
 from core.models import AlertZone, FloodReading, IncidentReport, AlertLog, UserProfile
 import requests
-import json
 import redis
 import joblib
 from django.conf import settings
@@ -164,8 +163,18 @@ def notify_responders_of_report(report_id):
             f"Respond via FloodGuard dashboard."
         )
 
-        delivery_success, provider_message_id = _send_sms_alert(user, None, message, redis_key)
-        notified += int(bool(delivery_success))
+        try:
+            if not client or not client.set(redis_key, 'started', nx=True, ex=21600):
+                continue
+        except redis.RedisError:
+            continue
+        outcome, _ = _send_sms_alert(user, None, message, redis_key)
+        if outcome == 'rejected':
+            try:
+                client.delete(redis_key)
+            except redis.RedisError:
+                pass
+        notified += int(outcome == 'accepted')
 
     logger.info(f"Notified {notified} responders for report #{report.id}")
     return {'notified': notified}
@@ -254,66 +263,12 @@ def run_risk_scoring_all():
         logger.error(f"run_risk_scoring_all failed: {str(e)}")
         return
 
-def _consume_pending_alerts():
-    """Consume pending alerts from Redis list alerts:pending and dispatch to users."""
-    client = get_redis_client()
-    if not client:
-        return
-    
-    import json
-    from core.alerts.messages import build_alert_message
-    
-    while True:
-        raw = client.lpop('alerts:pending')
-        if raw is None or raw == b'':
-            break
-        
-        try:
-            alert_data = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            continue
-        
-        zone_id = alert_data.get('zone_id')
-        user_ids = alert_data.get('user_ids', [])
-        risk_score = alert_data.get('risk_score', 0)
-        
-        if not zone_id or not user_ids:
-            continue
-        
-        try:
-            zone = AlertZone.objects.get(id=zone_id)
-        except AlertZone.DoesNotExist:
-            continue
-        
-        if zone.is_override_active:
-            continue
-        
-        message, severity_label = build_alert_message(zone, risk_score)
-        
-        for user_id in user_ids:
-            dedup_key = f"alert:dedup:{user_id}:{zone_id}"
-            if client.exists(dedup_key):
-                continue
-            
-            try:
-                user = User.objects.select_related('profile').get(id=user_id, is_active=True)
-                profile = user.profile
-                if profile.phone_number and profile.sms_enabled:
-                    _send_sms_alert(user, zone, message, dedup_key)
-                elif user.email:
-                    _send_email_alert_fallback(user, zone, message, severity_label)
-                
-                client.setex(dedup_key, 6 * 60 * 60, 1)
-            except Exception as e:
-                logger.warning(f"Failed to process pending alert for user {user_id}: {e}")
-
-
 @shared_task
 def dispatch_alerts(zone_id, risk_score):
     """
     Dispatch alerts for a given zone when risk score exceeds threshold.
     Sends SMS (primary) and Email (fallback) to authority users.
-    Also consumes pending alerts from Redis queue.
+    Logs provider acceptance, not handset delivery.
     """
     if not (getattr(settings, 'FLOODGUARD_AUTOMATIC_ALERTS_ENABLED', False)
             and getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False)):
@@ -345,128 +300,112 @@ def dispatch_alerts(zone_id, risk_score):
         Q(groups__name='EmergencyTeam') | Q(profile__phone_verified=True)
     ).select_related('profile').distinct()
 
-    alert_logs_created = []
-    
+    client = get_redis_client()
+    if not client:
+        logger.warning("Automatic send skipped: duplicate protection unavailable")
+        return []
+    records = []
     for user in authority_users:
-        try:
-            profile = user.profile
-        except UserProfile.DoesNotExist:
-            logger.warning(f"User {user.username} has no profile, skipping")
-            continue
-        
-        # Check if we have sent an alert in the last 6 hours (using zone ID as H3 cell proxy)
-        redis_key = f"alert:dedup:{user.id}:{zone.id}"
-        client = get_redis_client()
-        
-        # Check if we have sent an alert in the last 6 hours
-        if client and client.exists(redis_key):
-            logger.info(f"Alert deduplication: Skipping alert for user {user.username} in zone {zone.name}")
-            continue
-        
-        delivery_success = False
-        provider_message_id = None
-        
-        # Try SMS first if phone number available and SMS enabled
-        if profile.phone_number and profile.phone_verified and profile.sms_enabled:
-            delivery_success, provider_message_id = _send_sms_alert(user, zone, message, redis_key)
-        
-        channel = 'SMS' if profile.phone_number and profile.phone_verified and profile.sms_enabled else 'Email'
-        # Fallback to email if SMS failed or not available.
-        if not delivery_success and user.email:
-            channel = 'Email'
-            delivery_success = _send_email_alert_fallback(user, zone, message, severity_label)
-            # Email doesn't have provider message ID like SMS
-            provider_message_id = None
-        
-        # Create AlertLog record
-        alert_log = AlertLog.objects.create(
-            alert_zone=zone,
-            message=message,
-            channel=channel,
-            recipient_count=1,
-            triggered_at=timezone.now(),
-            delivery_status='sent' if delivery_success else 'failed',
-            provider_message_id=provider_message_id,
-        )
-        alert_logs_created.append(alert_log)
-        if delivery_success and client:
-            client.setex(redis_key, 6 * 60 * 60, 1)
-    
-    logger.info(f"Alert dispatch completed for zone {zone.name} with risk score {risk_score}. Sent to {len(alert_logs_created)} recipients")
+        dedup_key = f"alert:dedup:{user.id}:{zone.id}"
+        record = _record_one_alert(client, dedup_key, user, zone, message, severity_label, ('sms', 'email'), 21600)
+        if record:
+            records.append(record)
 
-    channel_layer = get_channel_layer()
-    async_to_sync(channel_layer.group_send)(
-        'alert_updates',
-        {
-            'type': 'alert_message',
-            'zone': zone.name,
-            'severity': severity_label,
-            'message': message,
-            'risk_score': risk_score,
-            'timestamp': timezone.now().isoformat(),
-        }
-    )
-    return alert_logs_created
+    # The recorded result is provider acceptance, never handset delivery.
+    if any(record.delivery_status == 'sent' for record in records):
+        try:
+            channel_layer = get_channel_layer()
+            async_to_sync(channel_layer.group_send)('alert_updates', {
+                'type': 'alert_message', 'zone': zone.name, 'severity': severity_label,
+                'message': message, 'risk_score': risk_score, 'timestamp': timezone.now().isoformat(),
+            })
+        except Exception:
+            logger.warning("Alert stream unavailable; delivery records were preserved")
+    return records
 
 
 def _send_sms_alert(user, zone, message, redis_key):
-    """Send SMS via Africa's Talking API. Returns (success: bool, provider_message_id: str)"""
-    if not getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False):
-        return False, None
+    """Return a classified provider response; do not retry an ambiguous attempt."""
+    if not getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False) or not getattr(settings, 'SMS_ENABLED', True):
+        return 'rejected', None
+    username = settings.AFRICASTALKING_USERNAME
+    api_key = settings.AFRICASTALKING_API_KEY
+    sandbox = getattr(settings, 'FLOODGUARD_SMS_SANDBOX', True)
+    if not username or not api_key or sandbox != (username == 'sandbox'):
+        return 'rejected', None
+    profile = user.profile
+    if not (profile.phone_number and profile.phone_verified and profile.sms_enabled):
+        return 'rejected', None
+
+    host = "api.sandbox.africastalking.com" if sandbox else "api.africastalking.com"
     try:
-        if not getattr(settings, 'SMS_ENABLED', True):
-            logger.info("SMS delivery disabled; skipping SMS to %s", user.username)
-            return False, None
-        if not settings.AFRICASTALKING_USERNAME or not settings.AFRICASTALKING_API_KEY:
-            logger.warning("Africa's Talking credentials missing; skipping SMS to %s", user.username)
-            return False, None
-
-        profile = user.profile
-        
-        # Africa's Talking API endpoint
-        sandbox = getattr(settings, 'FLOODGUARD_SMS_SANDBOX', True)
-        if sandbox and settings.AFRICASTALKING_USERNAME != 'sandbox':
-            return False, None
-        if not sandbox and settings.AFRICASTALKING_USERNAME == 'sandbox':
-            return False, None
-        sms_endpoint = (
-            "https://api.sandbox.africastalking.com/version1/messaging"
-            if sandbox else "https://api.africastalking.com/version1/messaging"
+        response = requests.post(
+            f"https://{host}/version1/messaging",
+            data={'username': username, 'to': profile.phone_number, 'message': message[:159]},
+            headers={'apikey': api_key, 'Accept': 'application/json'},
+            timeout=(3, 7), allow_redirects=False,
         )
-        
-        payload = {
-            'username': settings.AFRICASTALKING_USERNAME,
-            'to': profile.phone_number,
-            'message': message[:159]  # Ensure within 160 chars
-        }
-        headers = {
-            'apikey': settings.AFRICASTALKING_API_KEY,
-            'Content-Type': 'application/x-www-form-urlencoded'
-        }
-        
-        response = requests.post(sms_endpoint, data=payload, headers=headers, timeout=10)
-        response.raise_for_status()
-        
-        recipients = response.json().get('SMSMessageData', {}).get('Recipients', [])
-        if not recipients:
-            return False, None
-        recipient = recipients[0]
-        provider_message_id = recipient.get('messageId')
-        if not provider_message_id or str(recipient.get('statusCode')) not in {'100', '101', '102'}:
-            return False, None
+    except requests.ConnectTimeout:
+        return 'rejected', None
+    except requests.RequestException:
+        return 'unconfirmed', None
 
-        # Set Redis deduplication key (6 hours)
-        client = get_redis_client()
-        if client:
-            client.setex(redis_key, 6 * 60 * 60, 1)
-        
-        zone_name = zone.name if zone else getattr(zone, 'name', 'alert')
-        logger.info("SMS accepted by provider for %s", zone_name)
-        return True, provider_message_id
-        
-    except Exception as e:
-        logger.error(f"Failed to send SMS to {user.username}: {str(e)}")
-        return False, None
+    if response.status_code in {400, 401, 402, 403, 404, 405, 415, 422}:
+        return 'rejected', None
+    if not 200 <= response.status_code < 300:
+        return 'unconfirmed', None
+    try:
+        recipients = response.json()['SMSMessageData']['Recipients']
+        if not isinstance(recipients, list) or len(recipients) != 1:
+            return 'unconfirmed', None
+        recipient = recipients[0]
+        code = str(recipient.get('statusCode'))
+        message_id = recipient.get('messageId')
+        if code in {'100', '101', '102'}:
+            if isinstance(message_id, str) and 0 < len(message_id.strip()) <= 100:
+                return 'accepted', message_id
+        elif code.isdigit() and 400 <= int(code) < 500:
+            return 'rejected', None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return 'unconfirmed', None
+
+
+def _record_one_alert(client, key, user, zone, message, severity, channels, dedup_seconds):
+    """One preferred delivery outcome per user; email only after explicit SMS rejection."""
+    profile = user.profile
+    use_sms = 'sms' in channels and profile.phone_number and profile.phone_verified and profile.sms_enabled
+    use_email = 'email' in channels and bool(user.email)
+    if not (use_sms or use_email):
+        return None
+    try:
+        if not client.set(key, 'started', nx=True, ex=dedup_seconds):
+            return None
+    except redis.RedisError:
+        logger.warning("Send skipped: duplicate protection unavailable")
+        return None
+
+    outcome, provider_id = 'rejected', None
+    channel = 'SMS' if use_sms else 'Email'
+    if use_sms:
+        outcome, provider_id = _send_sms_alert(user, zone, message, key)
+    if outcome == 'rejected' and use_email:
+        channel = 'Email'
+        # The current email adapter returns False for both explicit and ambiguous failures.
+        # Conservatively keep the duplicate lock until the send window ends.
+        outcome = 'accepted' if _send_email_alert_fallback(user, zone, message, severity) else 'unconfirmed'
+        provider_id = None
+    if outcome == 'rejected':
+        try:
+            client.delete(key)
+        except redis.RedisError:
+            logger.warning("Rejected notification remains locked until the send window ends")
+    return AlertLog.objects.create(
+        alert_zone=zone, message=message, channel=channel,
+        recipient_count=1,
+        delivery_status={'accepted': 'sent', 'rejected': 'failed', 'unconfirmed': 'pending'}[outcome],
+        provider_message_id=provider_id,
+    )
 
 
 def _send_email_alert_fallback(user, zone, message, severity_label):
@@ -487,96 +426,38 @@ def _send_email_alert_fallback(user, zone, message, severity_label):
             }
         )
         if success:
-            logger.info(f"Email alert sent to {user.email} for zone {zone_name}")
+            logger.info("Email alert accepted by provider")
         return success
-    except Exception as e:
-        logger.error(f"Failed to send email to {user.username}: {str(e)}")
+    except Exception:
+        logger.warning("Email alert acceptance unconfirmed")
         return False
 
 
 @shared_task
 def dispatch_manual_alert(zone_id, user_ids, channels, message):
-    """
-    Manually dispatch alerts to specific users in a zone.
-    Used by admin panel for manual alert triggering.
-
-    Args:
-        zone_id: ID of the AlertZone
-        user_ids: list of User IDs to alert
-        channels: list of channels ['sms', 'email']
-        message: custom alert message
-    """
-    try:
-        zone = AlertZone.objects.get(id=zone_id)
-    except AlertZone.DoesNotExist:
-        logger.error(f"AlertZone with id {zone_id} does not exist.")
-        return {'error': 'Zone not found'}
-
-    if not user_ids:
-        return {'error': 'No users specified'}
-
-    alert_logs_created = []
-    failed_count = 0
-
-    for user_id in user_ids:
-        try:
-            user = User.objects.get(id=user_id, is_active=True)
-        except User.DoesNotExist:
-            logger.warning(f"User {user_id} not found or inactive, skipping")
-            failed_count += 1
-            continue
-
-        try:
-            profile = user.profile
-        except UserProfile.DoesNotExist:
-            logger.warning(f"User {user.username} has no profile, skipping")
-            failed_count += 1
-            continue
-
-        # For manual alerts, we don't use deduplication (test alerts bypass it)
-        # But still create a Redis key to prevent accidental duplicate sends within 10 minutes
-        redis_key = f"manual_alert:{zone.id}:{user.id}:{int(timezone.now().timestamp() // 600)}"
-
-        delivery_success = False
-        provider_message_id = None
-
-        # Try SMS if requested
-        if 'sms' in channels and profile.phone_number and profile.sms_enabled:
-            delivery_success, provider_message_id = _send_sms_alert(user, zone, message, redis_key)
-
-        # Try Email if requested and SMS didn't succeed (or email also requested)
-        if 'email' in channels and user.email:
-            email_success = _send_email_alert_fallback(user, zone, message, 'MANUAL')
-            if email_success:
-                delivery_success = True
-            # If both were attempted, use last channel's status
-
-        # Create AlertLog record
-        channel_used = 'SMS' if 'sms' in channels and profile.phone_number else 'Email'
-        alert_log = AlertLog.objects.create(
-            alert_zone=zone,
-            message=message,
-            channel=channel_used,
-            recipient_count=1,
-            triggered_at=timezone.now(),
-            delivery_status='sent' if delivery_success else 'failed',
-            provider_message_id=provider_message_id,
-        )
-        alert_logs_created.append(alert_log)
-
-        if not delivery_success:
-            failed_count += 1
-
-    logger.info(f"Manual alert dispatch completed for zone {zone.name}. Sent: {len(alert_logs_created) - failed_count}, Failed: {failed_count}")
-
-    return {
-        'zone_id': zone_id,
-        'zone_name': zone.name,
-        'total_targeted': len(user_ids),
-        'success_count': len(alert_logs_created) - failed_count,
-        'failed_count': failed_count,
-        'logs_created': len(alert_logs_created)
-    }
+    """Deliver once per scoped recipient. SMS is preferred when both channels are selected."""
+    if not getattr(settings, 'FLOODGUARD_EXTERNAL_ALERTS_ENABLED', False):
+        return {'status': 'disabled'}
+    zone = AlertZone.objects.filter(pk=zone_id, is_active=True).first()
+    if not zone:
+        return {'status': 'zone_unavailable'}
+    client = get_redis_client()
+    if not client:
+        return {'status': 'duplicate_protection_unavailable'}
+    recipients = User.objects.filter(
+        pk__in=user_ids, is_active=True, profile__sms_enabled=True, profile__phone_verified=True,
+        profile__location__coveredby=zone.polygon,
+        profile__location_updated_at__gte=timezone.now() - timedelta(hours=24),
+    ).select_related('profile')
+    counts = {'provider_accepted': 0, 'send_unconfirmed': 0, 'rejected': 0, 'skipped_or_duplicate': 0}
+    for user in recipients:
+        key = f"manual_alert:{zone.id}:{user.id}"
+        record = _record_one_alert(client, key, user, zone, message, 'MANUAL', channels, 600)
+        state = 'skipped_or_duplicate' if record is None else {
+            'sent': 'provider_accepted', 'pending': 'send_unconfirmed', 'failed': 'rejected',
+        }[record.delivery_status]
+        counts[state] += 1
+    return counts
 
 
 @shared_task

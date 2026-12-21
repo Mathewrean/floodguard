@@ -402,75 +402,44 @@ function closeDispatchModal() {
     document.getElementById('dispatch-modal').style.display = 'none';
 }
 
-document.getElementById('dispatch-form').addEventListener('submit', function(e) {
-    e.preventDefault();
+document.getElementById('dispatch-form').addEventListener('submit', async function(event) {
+    event.preventDefault();
     const zoneId = document.getElementById('dispatch-zone-id').value;
-
-    // Gather selected channels
-    const channels = [];
-    document.querySelectorAll('input[name="channels"]:checked').forEach(cb => {
-        channels.push(cb.value);
-    });
-
-    const message = document.getElementById('dispatch-message').value.trim();
-    const testMode = document.getElementById('dispatch-test-mode').checked;
-
-    const payload = {
-        channels: channels,
-        test_mode: testMode
-    };
-    if (message) {
-        payload.test_message = message;
-    }
-
-    fetch(`/api/v1/zones/${zoneId}/dispatch_alert/`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': getCookie('csrftoken')
-        },
-        body: JSON.stringify(payload)
-    })
-    .then(r => r.json())
-    .then(data => {
-        const resultDiv = document.getElementById('dispatch-result');
-        resultDiv.style.display = 'block';
-
-        if (data.status === 'preview' || data.status === 'dispatched') {
-            resultDiv.className = 'alert alert-success';
-            const statusText = testMode ? 'TEST PREVIEW' : 'ALERT DISPATCHED';
-            let details = `<strong>${statusText}</strong><br>
-                Zone: ${data.zone}<br>
-                Channels: ${data.channels.join(', ')}<br>
-                Target Users: ${data.target_user_count}<br>`;
-
-            if (testMode) {
-                details += `<br><em>${data.note}</em><br><br>`;
-            }
-            details += `Message: ${escapeHTML(data.message)}`;
-
-            if (data.task_id) {
-                details += `<br><small>Task ID: ${data.task_id}</small>`;
-            }
-
-            resultDiv.innerHTML = details;
-            closeDispatchModal();
-
-            // Refresh zones and alerts after a successful dispatch
-            if (data.status === 'dispatched') {
-                fetchZones();
-                showToast('Alert dispatched successfully', 'success');
-            }
+    const channels = Array.from(this.querySelectorAll('input[name="channels"]:checked'), box => box.value);
+    const test_mode = document.getElementById('dispatch-test-mode').checked;
+    const test_message = document.getElementById('dispatch-message').value.trim();
+    const result = document.getElementById('dispatch-result');
+    const button = event.submitter || this.querySelector('[type="submit"]');
+    if (button?.disabled) return;
+    result.style.display = 'block';
+    result.style.whiteSpace = 'pre-line';
+    result.setAttribute('role', 'status');
+    result.textContent = 'Checking the alert request…';
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch(`/api/v1/zones/${zoneId}/dispatch_alert/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+            body: JSON.stringify({ channels, test_mode, test_message }),
+        });
+        const data = await response.json();
+        result.className = response.ok ? 'alert alert-success' : 'alert alert-error';
+        if (data.status === 'preview') {
+            result.textContent = `Preview only. Nothing was sent.
+Eligible recipients: ${data.target_user_count}
+${data.message}`;
+        } else if (data.status === 'queued') {
+            result.textContent = `Queued for ${data.target_user_count} eligible recipient(s). Delivery is not confirmed.`;
         } else {
-            resultDiv.className = 'alert alert-error';
-            resultDiv.textContent = data.error || 'Failed to dispatch alert';
-            showToast('Dispatch failed', 'error');
+            result.textContent = data.error || data.detail ||
+                (data.status === 'no_eligible_recipients' ? 'No eligible recipients. Nothing was sent.' : 'Could not queue the alert.');
         }
-    })
-    .catch(err => {
-        console.error(err);
-        showToast('Network error during dispatch', 'error');
-    });
+    } catch {
+        result.className = 'alert alert-error';
+        result.textContent = 'Request outcome unavailable. Check the alert history before retrying.';
+    } finally {
+        if (button) button.disabled = false;
+    }
 });
 
 document.getElementById('override-form').addEventListener('submit', function(e) {

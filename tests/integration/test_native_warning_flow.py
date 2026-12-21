@@ -95,7 +95,7 @@ class NativeWarningFlowTests(TestCase):
         with override_settings(FLOODGUARD_EXTERNAL_ALERTS_ENABLED=True, FLOODGUARD_AUTOMATIC_ALERTS_ENABLED=True):
             redis = MagicMock()
             redis.exists.return_value = False
-            with patch('core.tasks._send_sms_alert', return_value=(False, None)) as sms, patch(
+            with patch('core.tasks._send_sms_alert', return_value=('rejected', None)) as sms, patch(
                 'core.tasks._send_email_alert_fallback', return_value=True
             ) as email, patch('core.tasks.get_redis_client', return_value=redis):
                 dispatch_alerts(self.zone.pk, 0.9)
@@ -245,3 +245,33 @@ class NativeWarningFlowTests(TestCase):
             self.assertEqual(notify_responders_of_report(record.pk), {'notified': 0})
             sms.assert_not_called()
             email.assert_not_called()
+
+    @override_settings(FLOODGUARD_EXTERNAL_ALERTS_ENABLED=True, FLOODGUARD_AUTOMATIC_ALERTS_ENABLED=True)
+    def test_unknown_sms_outcome_does_not_resend_or_fall_back(self):
+        cache_lock = MagicMock()
+        cache_lock.set.side_effect = [True, False]
+        with patch('core.tasks.get_redis_client', return_value=cache_lock), patch(
+            'core.tasks._send_sms_alert', return_value=('unconfirmed', None)
+        ) as sms, patch('core.tasks._send_email_alert_fallback') as email:
+            self.assertEqual(len(dispatch_alerts(self.zone.pk, .9)), 1)
+            self.assertEqual(dispatch_alerts(self.zone.pk, .9), [])
+            sms.assert_called_once()
+            email.assert_not_called()
+        self.assertEqual(AlertLog.objects.get().delivery_status, 'pending')
+        self.assertIsNone(AlertLog.objects.get().delivered_at)
+
+    @override_settings(FLOODGUARD_EXTERNAL_ALERTS_ENABLED=True)
+    def test_manual_sms_acceptance_never_sends_a_second_email(self):
+        from core.tasks import dispatch_manual_alert
+
+        inside = User.objects.get(username='inside')
+        lock = MagicMock()
+        lock.set.return_value = True
+        with patch('core.tasks.get_redis_client', return_value=lock), patch(
+            'core.tasks._send_sms_alert', return_value=('accepted', 'pilot-test')
+        ) as sms, patch('core.tasks._send_email_alert_fallback') as email:
+            result = dispatch_manual_alert(self.zone.pk, [inside.pk, inside.pk], ['sms', 'email'], 'TEST only')
+        self.assertEqual(result['provider_accepted'], 1)
+        sms.assert_called_once()
+        email.assert_not_called()
+        self.assertIsNone(AlertLog.objects.get().delivered_at)

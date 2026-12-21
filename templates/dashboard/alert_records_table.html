@@ -11,7 +11,7 @@
                             <td>{{ alert.alert_zone.name }}</td>
                             <td>{{ alert.channel }}</td>
                             <td><time datetime="{{ alert.triggered_at|date:'c' }}">{{ alert.triggered_at|date:'d M Y, H:i' }}</time></td>
-                            <td><span class="fg-delivery-badge" data-state="{{ alert.delivery_status }}">{% if alert.delivery_status == 'pending' or alert.delivery_status == 'queued' %}Queued{% elif alert.delivery_status == 'sent' or alert.delivery_status == 'accepted' %}Provider accepted{% elif alert.delivery_status == 'delivered' %}Delivery confirmed{% elif alert.delivery_status == 'failed' %}Failed{% elif alert.delivery_status == 'undelivered' %}Undelivered{% else %}Unknown{% endif %}</span></td>
+                            <td><span class="fg-delivery-badge" data-state="{{ alert.delivery_status }}">{% if alert.delivery_status == 'pending' or alert.delivery_status == 'queued' %}Send unconfirmed{% elif alert.delivery_status == 'sent' or alert.delivery_status == 'accepted' %}Provider accepted{% elif alert.delivery_status == 'delivered' %}Delivery confirmed{% elif alert.delivery_status == 'failed' %}Failed{% elif alert.delivery_status == 'undelivered' %}Undelivered{% else %}Unknown{% endif %}</span></td>
                         </tr>
                         {% endfor %}
                         {% endtimezone %}

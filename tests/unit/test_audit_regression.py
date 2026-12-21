@@ -248,7 +248,7 @@ def test_alert_deduplication(mocker):
     mock_client.exists.return_value = False
 
     # Mock SMS to avoid network calls
-    mocker.patch('core.tasks._send_sms_alert', return_value=(True, 'msg_123'))
+    mocker.patch('core.tasks._send_sms_alert', return_value=('accepted', 'msg_123'))
 
     # Mock requests.post for SMS API
     mock_response = mocker.MagicMock()
@@ -300,7 +300,7 @@ def test_dispatch_alerts_sends_sms(mocker):
     mock_client.exists.return_value = False
 
     with patch('core.tasks.get_redis_client', return_value=mock_client), \
-         patch('core.tasks._send_sms_alert', return_value=(True, 'msg_123')) as mock_send_sms, \
+         patch('core.tasks._send_sms_alert', return_value=('accepted', 'msg_123')) as mock_send_sms, \
          patch('core.alerts.messages.build_alert_message', return_value=('Test alert', 'HIGH')), \
          patch('requests.post', return_value=MagicMock(status_code=200, json=lambda: {
              'SMSMessageData': {'Recipients': [{'messageId': 'test_msg_id'}]}

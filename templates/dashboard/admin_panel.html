@@ -46,7 +46,7 @@
                 </div>
                 {% if alert_delivery_summary %}
                 <dl class="fg-delivery-grid">
-                    <div><dt>Queued</dt><dd>{{ alert_delivery_summary.queued|default_if_none:"Unknown" }}</dd><small>Awaiting a send result</small></div>
+                    <div><dt>Unconfirmed</dt><dd>{{ alert_delivery_summary.unconfirmed|default_if_none:"Unknown" }}</dd><small>No provider acceptance recorded</small></div>
                     <div><dt>Provider accepted</dt><dd>{{ alert_delivery_summary.accepted|default_if_none:"Unknown" }}</dd><small>Receipt not confirmed</small></div>
                     <div><dt>Delivery confirmed</dt><dd>{{ alert_delivery_summary.delivered|default_if_none:"Unknown" }}</dd><small>Provider reported delivery</small></div>
                     <div><dt>Failed or undelivered</dt><dd>{{ alert_delivery_summary.failed|default_if_none:"Unknown" }}</dd><small>Review failed attempts</small></div>
