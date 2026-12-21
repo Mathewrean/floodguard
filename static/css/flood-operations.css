@@ -151,3 +151,20 @@
 .fg-basin-list { margin: 0; padding-left: 1.1rem; font-size: .82rem; }
 .fg-basin-list li { margin: .4rem 0; }
 .fg-basin-list p { margin: .25rem 0; }
+
+.fg-monitoring-block { padding: .85rem 0; border-top: 1px solid var(--border); }
+.fg-monitoring-block summary { cursor: pointer; font-weight: 650; }
+.fg-monitoring-block caption { padding: .5rem 0; text-align: left; color: var(--text-muted); }
+.fg-monitoring-block h4 { margin-top: .75rem; }
+.fg-place-search > div { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .35rem 0; }
+.fg-place-search input {
+    min-width: 0; width: min(18rem, 100%); min-height: 44px;
+    border: 1px solid var(--border); border-radius: .4rem; padding: .45rem .6rem;
+    background: var(--surface-soft); color: var(--text);
+}
+.fg-place-search button { min-height: 44px; }
+#fg-monitor-place-results { padding-left: 1.25rem; }
+.fg-river-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .45rem; }
+.fg-river-rows > div { padding: .5rem .65rem; border-radius: .4rem; background: var(--surface-soft); }
+.fg-river-rows dt { font-weight: 650; }
+.fg-river-rows dd { margin: .15rem 0; }

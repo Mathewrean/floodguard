@@ -4,6 +4,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User, Group
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, JsonResponse, Http404
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
 import json
@@ -1080,6 +1081,29 @@ def admin_dashboard(request):
         'alert_delivery_summary': summary,
         'recent_alert_activity': activity.order_by('-triggered_at')[:8],
     })
+
+
+@never_cache
+@require_http_methods(["GET"])
+def admin_kenya_monitoring(request):
+    if not has_admin_role(request.user):
+        return JsonResponse({"error": "Admin access required"}, status=403)
+    from .kenya_monitoring import monitoring_snapshot
+
+    return render(request, 'dashboard/kenya_monitoring.html', monitoring_snapshot())
+
+
+@never_cache
+@require_http_methods(["GET"])
+def admin_kenya_monitoring_places(request):
+    if not has_admin_role(request.user):
+        return JsonResponse({"error": "Admin access required"}, status=403)
+    from .kenya_monitoring import find_named_places
+
+    query = request.GET.get("q", "").strip()
+    if not 2 <= len(query) <= 64:
+        return JsonResponse({"error": "Enter a place name of 2 to 64 characters."}, status=400)
+    return JsonResponse({"places": find_named_places(query)})
 
 
 def decision_support(request):

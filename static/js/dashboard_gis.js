@@ -47,7 +47,8 @@ async function initGisDashboard() {
         maxZoom: 19,
     });
 
-    setGisViewport(new URLSearchParams(window.location.search).get('view') || 'kenya');
+    const params = new URLSearchParams(window.location.search);
+    setGisViewport(params.get('view') || 'kenya');
 
     // Add English-labeled base layer (Esri World Street Map shows English labels globally)
     const streetLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
@@ -76,7 +77,21 @@ async function initGisDashboard() {
 
     // Render risk legend
     renderRiskLegend();
-    if (!new URLSearchParams(window.location.search).has('view')) locateIfAlreadyAllowed();
+    if (params.get('view') === 'place') {
+        const rawLat = params.get('lat');
+        const rawLon = params.get('lon');
+        const lat = Number(rawLat);
+        const lon = Number(rawLon);
+        if (rawLat?.trim() && rawLon?.trim() &&
+            Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+            Number.isFinite(lon) && Math.abs(lon) <= 180) {
+            userMarker = L.marker([lat, lon], { title: 'Named-place reference point' }).addTo(gisMap);
+            gisMap.setView([lat, lon], 13);
+            checkLocationRisk(lat, lon);
+        }
+    } else if (!params.has('view')) {
+        locateIfAlreadyAllowed();
+    }
 
     // Load zones, readings, and the actual H3 risk cells for the initial viewport.
     await Promise.all([loadZones(), loadReadings()]);

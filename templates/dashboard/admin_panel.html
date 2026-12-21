@@ -15,6 +15,7 @@
         <nav class="dashboard-quick-nav" role="tablist" aria-label="Admin dashboard tabs">
             <button class="admin-tab active" role="tab" id="tab-overview" aria-selected="true" aria-controls="tab-content-overview" data-view="overview" type="button">Overview</button>
             <button class="admin-tab" role="tab" id="tab-zones" aria-selected="false" aria-controls="tab-content-zones" data-view="zones" type="button">Zones</button>
+            <button class="admin-tab" role="tab" id="tab-monitoring" aria-selected="false" aria-controls="tab-content-monitoring" data-view="monitoring" type="button">Kenya Monitoring</button>
             <button class="admin-tab" role="tab" id="tab-alerts" aria-selected="false" aria-controls="tab-content-alerts" data-view="alerts" type="button">Alerts</button>
             <button class="admin-tab" role="tab" id="tab-reports" aria-selected="false" aria-controls="tab-content-reports" data-view="reports" type="button">Reports</button>
             <button class="admin-tab" role="tab" id="tab-users" aria-selected="false" aria-controls="tab-content-users" data-view="users" type="button">Users</button>
@@ -27,6 +28,7 @@
         <div class="admin-tabs" role="tablist" aria-label="Admin dashboard tabs">
             <button class="admin-tab active" role="tab" id="sidebar-tab-overview" aria-selected="true" aria-controls="tab-content-overview" data-view="overview" type="button">Overview</button>
             <button class="admin-tab" role="tab" id="sidebar-tab-zones" aria-selected="false" aria-controls="tab-content-zones" data-view="zones" type="button">Zones</button>
+            <button class="admin-tab" role="tab" id="sidebar-tab-monitoring" aria-selected="false" aria-controls="tab-content-monitoring" data-view="monitoring" type="button">Kenya Monitoring</button>
             <button class="admin-tab" role="tab" id="sidebar-tab-alerts" aria-selected="false" aria-controls="tab-content-alerts" data-view="alerts" type="button">Alerts</button>
             <button class="admin-tab" role="tab" id="sidebar-tab-reports" aria-selected="false" aria-controls="tab-content-reports" data-view="reports" type="button">Reports</button>
             <button class="admin-tab" role="tab" id="sidebar-tab-users" aria-selected="false" aria-controls="tab-content-users" data-view="users" type="button">Users</button>
@@ -127,6 +129,19 @@
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <div id="tab-content-monitoring" class="admin-tab-content" role="tabpanel" aria-labelledby="tab-monitoring"
+             data-monitoring-url="{% url 'admin_kenya_monitoring' %}" data-place-url="{% url 'admin_kenya_monitoring_places' %}">
+            <section class="dashboard-section card">
+                <header class="section-header compact">
+                    <h2 class="card-title">Kenya Monitoring</h2>
+                    <button type="button" class="btn btn-secondary" id="fg-refresh-monitoring">Reload snapshot</button>
+                </header>
+                <p id="fg-monitoring-status" class="fg-coverage-note" role="status">Open this tab to load weather and river records.</p>
+                <div id="fg-monitoring-records"></div>
+                <button type="button" class="btn btn-secondary" id="fg-review-alerts">Review alert records</button>
+            </section>
         </div>
 
         <div id="tab-content-alerts" class="admin-tab-content" role="tabpanel" aria-labelledby="tab-alerts">

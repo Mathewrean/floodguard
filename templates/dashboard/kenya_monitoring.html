@@ -1,0 +1,83 @@
+<p class="fg-coverage-note">County and basin records are reference-point forecasts, not coverage of every ward or road. Reloading this panel reads the latest saved snapshot. It does not fetch providers or send alerts.</p>
+<dl class="fg-delivery-grid fg-monitoring-totals">
+  <div><dt>County rainfall</dt><dd>{{ counties_fresh }}/{{ counties|length }}</dd><small>Current forecast points</small></div>
+  <div><dt>River discharge</dt><dd>{{ reaches_fresh }}/{{ reach_count }}</dd><small>Current model points across {{ basins|length }} basins</small></div>
+  <div><dt>Verified gauge records</dt><dd>{{ gauges|length }}</dd><small>Shown from the last seven days, up to 50</small></div>
+</dl>
+
+<section class="fg-monitoring-block" aria-labelledby="fg-monitor-place-title">
+  <h3 id="fg-monitor-place-title">Find a place</h3>
+  <form class="fg-place-search" id="fg-monitor-place-search">
+    <label for="fg-monitor-place-name">Town, village or neighbourhood</label>
+    <div>
+      <input type="search" id="fg-monitor-place-name" name="q" minlength="2" maxlength="64" required>
+      <button type="submit" class="btn btn-primary">Find place</button>
+    </div>
+  </form>
+  <p class="fg-coverage-note">GeoNames place labels, not official ward boundaries. Open a result to check mapped coverage.</p>
+  <p id="fg-monitor-place-status" role="status"></p>
+  <ul id="fg-monitor-place-results"></ul>
+</section>
+
+<details class="fg-monitoring-block">
+  <summary>County rainfall forecasts · {{ counties|length }} points</summary>
+  <div class="table-responsive">
+    <table class="data-table">
+      <caption>Modelled rainfall total (mm), not a rain-gauge measurement</caption>
+      <thead><tr><th scope="col">County</th><th scope="col">Rainfall</th><th scope="col">Status</th><th scope="col">Forecast period</th><th scope="col">Retrieved</th></tr></thead>
+      <tbody>
+        {% for row in counties %}
+        <tr>
+          <th scope="row"><a href="{% url 'gis_dashboard' %}?view=place&amp;lat={{ row.latitude|floatformat:"5u" }}&amp;lon={{ row.longitude|floatformat:"5u" }}">{{ row.name }}</a></th>
+          <td>{% if row.rainfall_next_24h_mm is not None %}{{ row.rainfall_next_24h_mm|floatformat:"1u" }} mm{% else %}Unavailable{% endif %}</td>
+          <td>{{ row.status|capfirst }}</td>
+          <td>{% if row.start_eat %}{{ row.start_eat }} to {{ row.end_eat }}{% else %}–{% endif %}</td>
+          <td>{{ row.received_eat|default_if_none:"–" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<details class="fg-monitoring-block">
+  <summary>River discharge forecasts · {{ basins|length }} basins</summary>
+  {% for basin in basins %}
+  <section aria-label="{{ basin.name }}">
+    <h4>{{ basin.name }} <small>· {{ basin.status }}</small></h4>
+    <dl class="fg-river-rows">
+      {% for point in basin.points %}
+      <div>
+        <dt><a href="{% url 'gis_dashboard' %}?view=place&amp;lat={{ point.latitude|floatformat:"5u" }}&amp;lon={{ point.longitude|floatformat:"5u" }}">{{ point.name }}</a> <small>· {{ point.status }}</small></dt>
+        {% for day in point.daily %}
+        <dd>{{ day.date_utc }} UTC · {{ day.discharge_m3_s|floatformat:"1u" }} m³/s</dd>
+        {% empty %}
+        <dd>Model forecast unavailable</dd>
+        {% endfor %}
+        {% if point.received_eat %}<dd><small>Retrieved {{ point.received_eat }}</small></dd>{% endif %}
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endfor %}
+  <p class="fg-coverage-note">Daily model mean in cubic metres per second. It is not a water height, actual gauge measurement, or street flood forecast.</p>
+</details>
+
+<details class="fg-monitoring-block">
+  <summary>Verified gauge records · water level in metres</summary>
+  {% if gauges %}
+  <div class="table-responsive">
+    <table class="data-table">
+      <caption>Records labelled as verified Kenya gauge data with a station identifier</caption>
+      <thead><tr><th scope="col">Station</th><th scope="col">Water level</th><th scope="col">Observed</th><th scope="col">Recorded</th></tr></thead>
+      <tbody>
+        {% for reading in gauges %}
+        <tr><th scope="row">{{ reading.station }}</th><td>{{ reading.value|floatformat:"2u" }} m</td><td>{{ reading.observed_eat|default_if_none:"Not provided" }}</td><td>{{ reading.recorded_eat }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No verified Kenya gauge records in FloodGuard for the last seven days. A missing record is not zero and does not show conditions are safe.</p>
+  {% endif %}
+</details>

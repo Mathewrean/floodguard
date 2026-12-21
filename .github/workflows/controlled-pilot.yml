@@ -59,4 +59,4 @@ jobs:
           node --check static/js/safe_route.js
       - run: |
           python manage.py collectstatic --noinput
-          python manage.py test tests.test_basin_screening tests.integration.test_native_warning_flow tests.integration.test_native_realtime tests.integration.test_route_provider_results tests.unit.test_sms_send_contract --noinput -v 2
+          python manage.py test tests.test_basin_screening tests.integration.test_admin_kenya_monitoring tests.integration.test_native_warning_flow tests.integration.test_native_realtime tests.integration.test_route_provider_results tests.unit.test_sms_send_contract --noinput -v 2

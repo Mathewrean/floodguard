@@ -78,6 +78,13 @@ document.addEventListener('DOMContentLoaded', function() {
         tab?.focus();
     });
 
+    document.getElementById('fg-refresh-monitoring')?.addEventListener('click', () => loadKenyaMonitoring(true));
+    document.getElementById('fg-review-alerts')?.addEventListener('click', () => {
+        const tab = document.getElementById('tab-alerts');
+        tab?.click();
+        tab?.focus();
+    });
+
     // Setup controls
     const showHeatmap = document.getElementById('show-heatmap');
     const showClusters = document.getElementById('show-clusters');
@@ -109,8 +116,69 @@ function initAdminTabs() {
             const target = document.getElementById(`tab-content-${view}`);
             if (target) target.classList.add('active');
             if (view === 'overview' && adminMap) adminMap.invalidateSize();
+            if (view === 'monitoring') loadKenyaMonitoring();
         });
     });
+}
+
+async function loadKenyaMonitoring(force = false) {
+    const panel = document.getElementById('tab-content-monitoring');
+    if (!panel || panel.dataset.loading === 'true' || (!force && panel.dataset.loaded === 'true')) return;
+    const state = document.getElementById('fg-monitoring-status');
+    const output = document.getElementById('fg-monitoring-records');
+    const reload = document.getElementById('fg-refresh-monitoring');
+    panel.dataset.loading = 'true';
+    reload.disabled = true;
+    state.textContent = 'Loading the latest saved records…';
+    try {
+        const response = await fetch(panel.dataset.monitoringUrl, { cache: 'no-store', credentials: 'same-origin' });
+        if (!response.ok || response.redirected) throw new Error('Monitoring unavailable');
+        // This is a same-origin, admin-authenticated template with Django autoescaping.
+        output.innerHTML = await response.text();
+        panel.dataset.loaded = 'true';
+        state.textContent = '';
+        output.querySelector('#fg-monitor-place-search')?.addEventListener('submit', event => {
+            event.preventDefault();
+            findMonitoringPlace(panel, new FormData(event.currentTarget).get('q'));
+        });
+    } catch {
+        output.replaceChildren();
+        panel.dataset.loaded = 'false';
+        state.textContent = 'Monitoring records are unavailable. Reload the snapshot to retry.';
+    } finally {
+        reload.disabled = false;
+        panel.dataset.loading = 'false';
+    }
+}
+
+let placeSearchRequest = 0;
+async function findMonitoringPlace(panel, query) {
+    const token = ++placeSearchRequest;
+    const status = panel.querySelector('#fg-monitor-place-status');
+    const list = panel.querySelector('#fg-monitor-place-results');
+    status.textContent = 'Checking the Kenya place index…';
+    list.replaceChildren();
+    try {
+        const endpoint = new URL(panel.dataset.placeUrl, window.location.origin);
+        endpoint.searchParams.set('q', query);
+        const response = await fetch(endpoint, { cache: 'no-store', credentials: 'same-origin' });
+        if (!response.ok || response.redirected) throw new Error('Place lookup unavailable');
+        const { places } = await response.json();
+        if (token !== placeSearchRequest) return;
+        for (const place of places) {
+            const item = document.createElement('li');
+            const link = document.createElement('a');
+            const map = new URL('/gis/', window.location.origin);
+            map.search = new URLSearchParams({ view: 'place', lat: place.lat, lon: place.lon }).toString();
+            link.href = map.href;
+            link.textContent = `${place.name} (${place.lat}, ${place.lon}) · Check mapped coverage`;
+            item.append(link);
+            list.append(item);
+        }
+        status.textContent = places.length ? '' : 'No matching place in the index. Try a nearby town.';
+    } catch {
+        if (token === placeSearchRequest) status.textContent = 'Place lookup is unavailable. Try again.';
+    }
 }
 
 function initAdminMap() {
